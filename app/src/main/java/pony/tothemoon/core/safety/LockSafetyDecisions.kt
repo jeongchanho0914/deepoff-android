@@ -114,8 +114,14 @@ object LockSafetyDecisions {
             isPowerMenuPackage(packageName) ||
             isKeyguardSurfacePackage(packageName)
 
-    fun shouldForceStopPackage(packageName: String, packages: SystemPackageSnapshot): Boolean {
+    fun shouldForceStopPackage(
+        packageName: String,
+        packages: SystemPackageSnapshot,
+        ownPackage: String? = null,
+    ): Boolean {
         if (packageName.isBlank()) return false
+        // DeepOff itself hosts the lock overlay and the friend-alarm ring screen: never stop it.
+        if (ownPackage != null && FriendAlarmLockPolicy.isOwnPackage(packageName, ownPackage)) return false
         if (packageName in FORCE_STOP_EXACT_EXEMPTIONS) return false
         if (packageName in packages.alarmPackages ||
             packageName == packages.defaultDialerPackage ||

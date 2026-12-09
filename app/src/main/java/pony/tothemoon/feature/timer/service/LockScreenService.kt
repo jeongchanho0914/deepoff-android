@@ -94,7 +94,9 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.AppSettingsSnapshot
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.friendalarm.FriendAlarmLive
 import pony.tothemoon.core.safety.DisplayGeometry
+import pony.tothemoon.core.safety.FriendAlarmLockPolicy
 import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.core.safety.LockStabilitySafety
 import pony.tothemoon.core.safety.LockSystemPackageResolver
@@ -144,6 +146,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     private var overlayView: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var watchReturnJob: Job? = null
+    private var ringSafetyJob: Job? = null
     private var shizukuWatchdogJob: Job? = null
     @Volatile
     private var shizukuStrictLockEnabled: Boolean = false
@@ -329,7 +332,28 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             return START_STICKY
         }
 
+        if (intent?.action == ACTION_ALLOW_FRIEND_ALARM_RING) {
+            // A friend alarm is a real alarm: DeepOff's own ring screen must never sit under the lock overlay.
+            if (FriendAlarmLockPolicy.shouldStepAsideForRing(isLockOverlayActive)) {
+                val steppedAt = System.currentTimeMillis()
+                hideOverlayForTemporaryPackage(setOf(packageName))
+                ringSafetyJob?.cancel()
+                ringSafetyJob = lifecycleScope.launch {
+                    delay(FriendAlarmLockPolicy.RING_SAFETY_TIMEOUT_MS)
+                    if (FriendAlarmLockPolicy.shouldRestoreOnTimeout(System.currentTimeMillis(), steppedAt)) {
+                        currentTemporaryAllowedPackages = emptySet()
+                        tempAllowGraceUntilMs = 0L
+                        watchReturnJob?.cancel()
+                        AllowedAppSessionTracker.reset()
+                        restoreOverlaySize()
+                    }
+                }
+            }
+            return START_STICKY
+        }
+
         if (intent?.action == ACTION_RESTORE_OVERLAY) {
+            ringSafetyJob?.cancel()
             clearStaleCallFlagIfIdle()
             if (isPhoneCallActive) return START_STICKY
             currentTemporaryAllowedPackages = emptySet()
@@ -504,6 +528,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         lastDefaultDisplayGeometry = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.let(::displayGeometry)
         isLockOverlayActive = !isBreakPhase
         isOverlayCurrentlyVisible = !isBreakPhase
+        // "Now" alarms from friends may ring right away only while the lock screen is showing.
+        FriendAlarmLive.setLockOverlayShowing(this, isLockOverlayActive)
         if (isBreakPhase) {
             switchOverlayToBreakBanner()
         }
@@ -730,6 +756,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         isPhoneCallActive = false
         isLockOverlayActive = false
         isOverlayCurrentlyVisible = false
+        ringSafetyJob?.cancel()
+        FriendAlarmLive.setLockOverlayShowing(this, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (callStateCallbackApi31 as? TelephonyCallback)?.let { cb ->
                 runCatching { telephonyManager?.unregisterTelephonyCallback(cb) }
@@ -752,6 +780,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
 
     companion object {
         const val ACTION_RESTORE_OVERLAY = "pony.tothemoon.focusguard.ACTION_RESTORE_OVERLAY"
+        const val ACTION_ALLOW_FRIEND_ALARM_RING = "pony.tothemoon.focusguard.ACTION_ALLOW_FRIEND_ALARM_RING"
         const val ACTION_ALLOW_CALL_OVERLAY = "pony.tothemoon.focusguard.ACTION_ALLOW_CALL_OVERLAY"
         const val ACTION_ALLOW_SYSTEM_PACKAGE_OVERLAY = "pony.tothemoon.focusguard.ACTION_ALLOW_SYSTEM_PACKAGE_OVERLAY"
         const val EXTRA_SYSTEM_PACKAGE = "extra_system_package"

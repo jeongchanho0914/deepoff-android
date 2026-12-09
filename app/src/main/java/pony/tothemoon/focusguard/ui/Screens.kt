@@ -2973,6 +2973,7 @@ fun ProtectionSettingsTab(
     val currentUser by viewModel.currentUser.collectAsState()
     val myFriendCode by viewModel.myFriendCode.collectAsState()
     val myPhotoBase64 by viewModel.myPhotoBase64.collectAsState()
+    val myCharacterId by viewModel.myCharacterId.collectAsState()
     val myUsername by viewModel.myUsername.collectAsState()
     val profileStatusMessage by viewModel.profileStatusMessage.collectAsState()
 
@@ -3249,6 +3250,7 @@ fun ProtectionSettingsTab(
                                 photoBase64 = myPhotoBase64,
                                 fallbackName = fallbackDisplayName,
                                 size = 48.dp,
+                                characterId = myCharacterId,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -3273,6 +3275,14 @@ fun ProtectionSettingsTab(
                         }
 
                         if (currentUser != null) {
+                            CharacterPicker(
+                                selectedId = myCharacterId,
+                                onSelect = { id ->
+                                    viewModel.updateCharacter(id) { ok, msg ->
+                                        if (!ok) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,

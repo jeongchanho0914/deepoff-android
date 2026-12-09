@@ -172,7 +172,7 @@ class AppLockService : Service() {
                     LockSafetyDecisions.isAlwaysAllowedPackage(topPackage, systemPackages)
                 if (topPackage != null && topPackage in blockedSet && !isAlwaysAllowed) {
                     if (strictLock && shizukuReady &&
-                        LockSafetyDecisions.shouldForceStopPackage(topPackage, systemPackages) &&
+                        LockSafetyDecisions.shouldForceStopPackage(topPackage, systemPackages, ownPackage = packageName) &&
                         nowUptime - lastForceStopAtMs >= LockSafetyDecisions.FORCE_STOP_COOLDOWN_MS
                     ) {
                         lastForceStopAtMs = nowUptime

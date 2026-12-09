@@ -26,6 +26,20 @@ service cloud.firestore {
       return value is int && value >= minValue && value <= maxValue;
     }
 
+    // Profile characters (docs/specs/profile-alarm.feature). Keep in sync with ProfileCharacter.kt (JUnit compares them).
+    function validCharacterId(value) {
+      return value is string && value in [
+        'kkamangi', 'juhongi', 'ivory', 'yeoneo', 'boksunga',
+        'jaetbit', 'bulkkot', 'saessak', 'wanggwan', 'dalmuri'
+      ];
+    }
+
+    // characterId is mirrored on users/{uid} and publicProfiles/{uid}: both absent, or both present and equal.
+    function sameCharacter(a, b) {
+      return (('characterId' in a) && ('characterId' in b) && a.characterId == b.characterId) ||
+        (!('characterId' in a) && !('characterId' in b));
+    }
+
     function validDailyMinutes(items) {
       return items is list && items.size() <= 7 &&
         (items.size() < 1 || validInt(items[0], 0, 1440)) &&
@@ -48,7 +62,7 @@ service cloud.firestore {
         'todayUsageMinutes', 'weekKey', 'weekFocusMinutes', 'streakDays',
         'isFocusingNow', 'focusStartEpochMs', 'platform', 'updatedAt',
         'activityStatus', 'isFocusing', 'dailyUsageMinutes', 'dailyFocusMinutes',
-        'photoBase64', 'username'
+        'photoBase64', 'username', 'characterId'
       ];
       let statuses = ['FOCUSING', 'SNS', 'VIDEO', 'GAME', 'WEB', 'STUDY', 'IDLE'];
       return data.keys().hasAll(required) && data.keys().hasOnly(allowed) &&
@@ -71,7 +85,8 @@ service cloud.firestore {
         (!('dailyUsageMinutes' in data) || validDailyMinutes(data.dailyUsageMinutes)) &&
         (!('dailyFocusMinutes' in data) || validDailyMinutes(data.dailyFocusMinutes)) &&
         (!('photoBase64' in data) || validString(data.photoBase64, 0, 40000)) &&
-        (!('username' in data) || validLoginId(data.username));
+        (!('username' in data) || validLoginId(data.username)) &&
+        (!('characterId' in data) || validCharacterId(data.characterId));
     }
 
     function publicProfileMatches(uid, data) {
@@ -79,6 +94,7 @@ service cloud.firestore {
       return publicProfile.uid == uid &&
         publicProfile.nickname == data.nickname &&
         publicProfile.friendCode == data.friendCode &&
+        sameCharacter(publicProfile, data) &&
         ((('photoBase64' in data) && ('photoBase64' in publicProfile) &&
           publicProfile.photoBase64 == data.photoBase64) ||
          (!('photoBase64' in data) && !('photoBase64' in publicProfile)));
@@ -130,16 +146,18 @@ service cloud.firestore {
     }
 
     function validPublicProfile(data, uid) {
-      return data.keys().hasOnly(['uid', 'nickname', 'friendCode', 'photoBase64', 'updatedAt']) &&
+      return data.keys().hasOnly(['uid', 'nickname', 'friendCode', 'photoBase64', 'updatedAt', 'characterId']) &&
         data.keys().hasAll(['uid', 'nickname', 'friendCode', 'updatedAt']) &&
         data.uid == uid && validString(data.nickname, 1, 24) &&
         validFriendCode(data.friendCode) && data.updatedAt is timestamp &&
-        (!('photoBase64' in data) || validString(data.photoBase64, 0, 40000));
+        (!('photoBase64' in data) || validString(data.photoBase64, 0, 40000)) &&
+        (!('characterId' in data) || validCharacterId(data.characterId));
     }
 
     function publicProfileMatchesUser(uid, data) {
       let user = getAfter(/databases/$(database)/documents/users/$(uid)).data;
       return user.uid == uid && user.nickname == data.nickname && user.friendCode == data.friendCode &&
+        sameCharacter(user, data) &&
         ((('photoBase64' in data) && ('photoBase64' in user) && data.photoBase64 == user.photoBase64) ||
          (!('photoBase64' in data) && !('photoBase64' in user)));
     }
@@ -184,6 +202,79 @@ service cloud.firestore {
       return data.keys().hasOnly(['uid', 'updatedAt']) &&
         data.keys().hasAll(['uid', 'updatedAt']) &&
         validString(data.uid, 1, 128) && data.updatedAt is timestamp;
+    }
+
+    // ── Friend alarms (docs/specs/profile-alarm.feature) ──
+    // Spark rules cannot count documents, so a sender's stored alarms are capped by slots: the document id must be
+    // {uid}_0 .. {uid}_19. A slot is free when its alarm is finished (dismissed/missed) or stale (fired > 1 day ago).
+    function validAlarmSlot(alarmId, uid) {
+      return alarmId.size() > uid.size() + 1 && alarmId[0:uid.size() + 1] == uid + '_' &&
+        alarmId[uid.size() + 1:alarmId.size()] in [
+          '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+          '10', '11', '12', '13', '14', '15', '16', '17', '18', '19'
+        ];
+    }
+
+    function mutualFriends(a, b) {
+      return exists(/databases/$(database)/documents/users/$(a)/friends/$(b)) &&
+        exists(/databases/$(database)/documents/users/$(b)/friends/$(a));
+    }
+
+    function alarmTextValid(data) {
+      return (data.kind == 'preset' && data.text in ['wake', 'focus', 'rest', 'sleep', 'water']) ||
+        (data.kind == 'custom' && data.text is string && data.text.trim().size() >= 1 && data.text.size() <= 16);
+    }
+
+    function validNewAlarm(data, alarmId) {
+      let fields = ['from', 'to', 'kind', 'text', 'fireAt', 'createdAt', 'status'];
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields) &&
+        data.from == request.auth.uid && validAlarmSlot(alarmId, request.auth.uid) &&
+        validString(data.to, 1, 128) && data.to != data.from &&
+        mutualFriends(data.from, data.to) &&
+        data.kind is string && data.text is string && alarmTextValid(data) &&
+        data.status == 'pending' &&
+        data.createdAt is timestamp && data.createdAt == request.time &&
+        data.fireAt is timestamp && data.fireAt >= request.time &&
+        data.fireAt <= request.time + duration.value(7, 'd');
+    }
+
+    function alarmSlotReusable(old) {
+      return old.status in ['dismissed', 'missed'] ||
+        old.fireAt < request.time - duration.value(1, 'd');
+    }
+
+    function recipientSetsStatus(old, data) {
+      return data.diff(old).affectedKeys().hasOnly(['status', 'statusAt']) &&
+        data.keys().hasAll(['status', 'statusAt']) &&
+        old.status in ['pending', 'delivered', 'snoozed'] &&
+        data.status in ['delivered', 'dismissed', 'snoozed', 'missed'] &&
+        data.statusAt == request.time;
+    }
+
+    function recipientRepliesOnce(old, data) {
+      return data.diff(old).affectedKeys().hasOnly(['reply', 'repliedAt']) &&
+        data.keys().hasAll(['reply', 'repliedAt']) &&
+        !('reply' in old) && old.status == 'dismissed' &&
+        data.reply == '일어났어요' && data.repliedAt == request.time;
+    }
+
+    match /friendAlarms/{alarmId} {
+      allow get: if isVerified() &&
+        (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow list: if isVerified() &&
+        (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+
+      allow create: if isVerified() && validNewAlarm(request.resource.data, alarmId);
+
+      allow update: if isVerified() &&
+        ((resource.data.to == request.auth.uid &&
+          (recipientSetsStatus(resource.data, request.resource.data) ||
+           recipientRepliesOnce(resource.data, request.resource.data))) ||
+         (resource.data.from == request.auth.uid && alarmSlotReusable(resource.data) &&
+          validNewAlarm(request.resource.data, alarmId)));
+
+      // A sender may only clear finished or stale alarms, so delete-and-resend cannot outrun the recipient.
+      allow delete: if isVerified() && resource.data.from == request.auth.uid && alarmSlotReusable(resource.data);
     }
 
     match /users/{uid} {

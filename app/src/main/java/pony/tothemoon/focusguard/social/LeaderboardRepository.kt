@@ -1,5 +1,6 @@
 package pony.tothemoon.focusguard.social
 
+import pony.tothemoon.core.friendalarm.ProfileCharacter
 import android.content.Context
 import android.net.Uri
 import com.google.firebase.auth.FirebaseAuth
@@ -223,6 +224,8 @@ data class FriendLeaderboardEntry(
     val isFocusing: Boolean = isFocusingNow,
     val username: String = "",
     val photoBase64: String = "",
+    /** Stored `characterId` (null for an older app or an unknown value): friends see this character. */
+    val characterId: String? = null,
 )
 
 typealias LeaderboardEntry = FriendLeaderboardEntry
@@ -638,6 +641,42 @@ class LeaderboardRepository @Inject constructor(
                     "photoBase64" to photoBase64,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
+                SetOptions.merge(),
+            )
+            batch.commit().await()
+            Unit
+        }
+    }
+
+    suspend fun getMyCharacterId(uid: String): String? = withContext(Dispatchers.IO) {
+        val db = firestore ?: return@withContext null
+        runCatching {
+            db.collection(COLLECTION_USERS).document(uid.trim()).get().await()
+                .getString("characterId")?.takeIf(ProfileCharacter::isValidId)
+        }.getOrNull()
+    }
+
+    /**
+     * Saves the chosen profile character on users/{uid} and publicProfiles/{uid} in one batch (the rules require the
+     * two to match and only accept the ten allow-listed ids). Later syncs merge, so the choice is kept.
+     */
+    suspend fun updateCharacter(uid: String, characterId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val db = firestore
+            ?: return@withContext Result.failure(IllegalStateException("Firestore가 초기화되지 않았습니다."))
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank() || !ProfileCharacter.isValidId(characterId)) {
+            return@withContext Result.failure(IllegalArgumentException("캐릭터를 고를 수 없어요."))
+        }
+        runCatching {
+            val batch = db.batch()
+            batch.set(
+                db.collection(COLLECTION_USERS).document(cleanUid),
+                mapOf("characterId" to characterId, "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge(),
+            )
+            batch.set(
+                db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
+                mapOf("uid" to cleanUid, "characterId" to characterId, "updatedAt" to FieldValue.serverTimestamp()),
                 SetOptions.merge(),
             )
             batch.commit().await()
@@ -1159,6 +1198,7 @@ class LeaderboardRepository @Inject constructor(
             isFocusing = isFocusingNow,
             username = username,
             photoBase64 = photoBase64,
+            characterId = snap.getString("characterId")?.takeIf(ProfileCharacter::isValidId),
         )
     }
 

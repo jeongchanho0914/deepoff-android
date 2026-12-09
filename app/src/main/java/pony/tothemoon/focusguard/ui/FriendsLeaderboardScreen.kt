@@ -98,6 +98,9 @@ fun FriendsLeaderboardScreen(
     onRejectRequest: (fromUid: String) -> Unit,
     onRemoveFriend: (friendUid: String) -> Unit,
     onClearStatus: () -> Unit,
+    sentAlarms: List<pony.tothemoon.core.friendalarm.FriendAlarm> = emptyList(),
+    onSendAlarm: (toUid: String, content: pony.tothemoon.core.friendalarm.AlarmContent, fireAtMs: Long?, onResult: (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onOpenAlarmSend: () -> Unit = {},
 ) {
     val palette = LocalDeepOffPalette.current
 
@@ -389,6 +392,7 @@ fun FriendsLeaderboardScreen(
                                     size = 42.dp,
                                     isFocusingNow = entry.isFocusingNow,
                                     dotBorderColor = palette.surface,
+                                    characterId = entry.characterId,
                                 )
 
                                 Column(
@@ -465,9 +469,19 @@ fun FriendsLeaderboardScreen(
     }
 
     // 친구 상세 다이얼로그
+    var alarmTarget by remember { mutableStateOf<FriendLeaderboardEntry?>(null) }
+    alarmTarget?.let { target ->
+        SendAlarmDialog(
+            friend = target,
+            sent = sentAlarms,
+            onSend = { content, fireAt, done -> onSendAlarm(target.uid, content, fireAt, done) },
+            onDismiss = { alarmTarget = null },
+        )
+    }
     selectedFriend?.let { friend ->
         FriendDetailDialog(
             entry = friend,
+            onSendAlarm = { alarmTarget = friend; selectedFriend = null; onOpenAlarmSend() },
             onDismiss = { selectedFriend = null },
             onRequestRemove = {
                 selectedFriend = null
@@ -872,6 +886,7 @@ private fun MyUsernameCopyCard(
 @Composable
 private fun FriendDetailDialog(
     entry: FriendLeaderboardEntry,
+    onSendAlarm: () -> Unit,
     onDismiss: () -> Unit,
     onRequestRemove: () -> Unit,
 ) {
@@ -918,6 +933,7 @@ private fun FriendDetailDialog(
                             size = 48.dp,
                             isFocusingNow = entry.isFocusingNow,
                             dotBorderColor = palette.canvas,
+                            characterId = entry.characterId,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
@@ -973,6 +989,23 @@ private fun FriendDetailDialog(
                         dailyFocusMinutes = entry.dailyFocusMinutes,
                     )
 
+                    // 친구에게 알람 보내기 (친구만 가능; 규칙이 한 번 더 막아요)
+                    if (!entry.isMe) {
+                        Button(
+                            onClick = onSendAlarm,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            Text(text = "알람 보내기", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
                     // Footer: 친구 삭제 버튼
                     if (!entry.isMe) {
                         Button(
@@ -1006,6 +1039,7 @@ private fun AvatarWithLiveDot(
     size: Dp,
     isFocusingNow: Boolean,
     dotBorderColor: Color,
+    characterId: String? = null,
 ) {
     val palette = LocalDeepOffPalette.current
     val dotSize = if (size >= 44.dp) 13.dp else 11.dp
@@ -1015,6 +1049,7 @@ private fun AvatarWithLiveDot(
             photoBase64 = photoBase64,
             fallbackName = fallbackName,
             size = size,
+            characterId = characterId,
         )
         if (isFocusingNow) {
             Box(

@@ -158,6 +158,10 @@ class MainViewModel @Inject constructor(
     private val _myUsername = MutableStateFlow("")
     val myUsername: StateFlow<String> = _myUsername.asStateFlow()
 
+    private val _myCharacterId = MutableStateFlow<String?>(null)
+    /** The profile character the user picked (null = default cube). Friends see it. */
+    val myCharacterId: StateFlow<String?> = _myCharacterId.asStateFlow()
+
     private val _myPhotoBase64 = MutableStateFlow("")
     val myPhotoBase64: StateFlow<String> = _myPhotoBase64.asStateFlow()
 
@@ -363,6 +367,7 @@ class MainViewModel @Inject constructor(
                     _myFriendCode.value = ""
                     _myUsername.value = ""
                     _myPhotoBase64.value = ""
+                    _myCharacterId.value = null
                     _leaderboardEntries.value = emptyList()
                     _incomingFriendRequests.value = emptyList()
                     _leaderboardStatus.value = null
@@ -385,6 +390,7 @@ class MainViewModel @Inject constructor(
                             .takeIf { it.isNotBlank() && !it.contains("@") }
                             ?: safeDisplayName
                         _myPhotoBase64.value = loadedPhoto
+                        _myCharacterId.value = leaderboardRepository.getMyCharacterId(user.uid)
                     }
                     syncFocusStatsInternal(user)
                     refreshFriends()
@@ -751,6 +757,48 @@ class MainViewModel @Inject constructor(
             }.onFailure { err ->
                 onResult(false, "서버 저장 실패: ${err.message ?: "프로필 사진 저장에 실패했습니다."}")
             }
+        }
+    }
+
+    fun updateCharacter(characterId: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val user = currentUser.value ?: run { onResult(false, "로그인이 필요합니다."); return }
+        val previous = _myCharacterId.value
+        _myCharacterId.value = characterId
+        viewModelScope.launch {
+            leaderboardRepository.updateCharacter(user.uid, characterId)
+                .onSuccess { refreshFriends(); onResult(true, "캐릭터를 바꿨어요.") }
+                .onFailure { err ->
+                    _myCharacterId.value = previous
+                    onResult(false, err.message ?: "캐릭터를 저장하지 못했어요.")
+                }
+        }
+    }
+
+    private val friendAlarmRepository = pony.tothemoon.core.friendalarm.FriendAlarmRepository()
+
+    private val _sentAlarms = MutableStateFlow<List<pony.tothemoon.core.friendalarm.FriendAlarm>>(emptyList())
+    /** Alarms this user sent, newest first, with the status the recipient's phone reported. */
+    val sentAlarms: StateFlow<List<pony.tothemoon.core.friendalarm.FriendAlarm>> = _sentAlarms.asStateFlow()
+
+    fun refreshSentAlarms() {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            _sentAlarms.value = friendAlarmRepository.fetchSent(user.uid).sortedByDescending { it.createdAtMs }
+        }
+    }
+
+    /** [fireAtMs] null = now. Only friends can be reached; the rules refuse anyone else. */
+    fun sendFriendAlarm(
+        toUid: String,
+        content: pony.tothemoon.core.friendalarm.AlarmContent,
+        fireAtMs: Long?,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val user = currentUser.value ?: run { onResult(false, "로그인이 필요합니다."); return }
+        viewModelScope.launch {
+            friendAlarmRepository.send(user.uid, toUid, content, fireAtMs)
+                .onSuccess { refreshSentAlarms(); onResult(true, "알람을 보냈어요") }
+                .onFailure { err -> onResult(false, err.message ?: "알람을 보내지 못했어요.") }
         }
     }
 
