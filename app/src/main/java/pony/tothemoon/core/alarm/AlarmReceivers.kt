@@ -70,27 +70,19 @@ class AlarmReceiver : BroadcastReceiver() {
                         isOneTime = entity.isOneTime,
                         action = {
                             val totalDurationMs = lockScheduler.computeDurationMillis(entity)
-                            if (totalDurationMs > 0L) {
+                            // 알람이 Doze로 늦게 울렸다면 지금부터 전체 시간이 아니라 예약 종료 시각까지만 잠근다.
+                            val scheduledStartMs = intent.getLongExtra(EXTRA_SCHEDULED_START_MS, -1L)
+                                .takeIf { it > 0L }
+                            val nowMs = System.currentTimeMillis()
+                            val remainingMs = ReservationPriority.remainingFromScheduledStart(
+                                scheduledStartMs,
+                                totalDurationMs,
+                                nowMs,
+                            )
+                            if (remainingMs > 0L) {
                                 val currentSettings = appSettingPreference.settingsFlow.first()
                                 val existingActive = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
-
-                                val activeTimerPriority = when (existingActive?.lockType) {
-                                    LockType.PHONE_LOCK -> PRIORITY_PHONE_LOCK
-                                    LockType.APP_LOCK -> PRIORITY_APP_LOCK
-                                    null -> PRIORITY_NONE
-                                }
-                                val dumbPhonePriority = if (currentSettings.isDumbPhoneActive()) {
-                                    PRIORITY_DUMB_PHONE
-                                } else {
-                                    PRIORITY_NONE
-                                }
-                                val currentPriority = maxOf(activeTimerPriority, dumbPhonePriority)
-                                val currentRemainingMs = when (currentPriority) {
-                                    PRIORITY_PHONE_LOCK -> existingActive?.remainingMillis() ?: 0L
-                                    PRIORITY_DUMB_PHONE -> currentSettings.dumbPhoneRemainingMillis()
-                                    PRIORITY_APP_LOCK -> existingActive?.remainingMillis() ?: 0L
-                                    else -> 0L
-                                }
+                                val activeLock = ReservationLockMapping.activeState(existingActive, currentSettings)
 
                                 val apps = if (entity.isDumbPhone || entity.isPomodoro) {
                                     emptyList()
@@ -98,23 +90,24 @@ class AlarmReceiver : BroadcastReceiver() {
                                     runCatching { json.decodeFromString<List<AppInfo>>(entity.blackApps) }
                                         .getOrDefault(emptyList())
                                 }
-                                val newPriority = when {
-                                    entity.isDumbPhone -> PRIORITY_DUMB_PHONE
-                                    entity.isPomodoro -> PRIORITY_PHONE_LOCK
-                                    apps.isEmpty() -> PRIORITY_PHONE_LOCK
-                                    else -> PRIORITY_APP_LOCK
-                                }
+                                val newStrength = ReservationLockMapping.strengthOf(
+                                    isDumbPhone = entity.isDumbPhone,
+                                    isPomodoro = entity.isPomodoro,
+                                    hasBlockedApps = apps.isNotEmpty(),
+                                )
 
-                                // 강도 우선순위(PHONE_LOCK > DUMB_PHONE > APP_LOCK):
-                                // 더 강한 잠금이거나, 같은 강도에서 남은 시간이 더 길 때만 덮어씀 (다운그레이드 절대 금지)
-                                val shouldActivate = newPriority > currentPriority ||
-                                    (newPriority == currentPriority && totalDurationMs > currentRemainingMs)
+                                // 무기한 바보폰·더 강한 잠금·더 긴 잠금은 짧은 예약이 덮어쓰지 못한다.
+                                val shouldActivate = ReservationPriority.shouldActivate(
+                                    activeLock,
+                                    newStrength,
+                                    remainingMs,
+                                )
 
                                 if (shouldActivate) {
                                     if (entity.isDumbPhone) {
                                         appSettingPreference.setDumbPhoneMode(
                                             enabled = true,
-                                            endAtMillis = System.currentTimeMillis() + totalDurationMs,
+                                            endAtMillis = nowMs + remainingMs,
                                         )
                                         lockController.bringAppToFront()
                                     } else {
@@ -122,12 +115,13 @@ class AlarmReceiver : BroadcastReceiver() {
                                             val focusMin = entity.pomoFocusMinutes.coerceIn(5, 180)
                                             val breakMin = entity.pomoBreakMinutes.coerceIn(1, 60)
                                             val rounds = entity.pomoRounds.coerceIn(1, 12)
+                                            val firstFocusMs = minOf(focusMin * 60_000L, remainingMs)
                                             TimerInfo(
-                                                hours = focusMin / 60,
-                                                minutes = focusMin % 60,
+                                                hours = (firstFocusMs / 3_600_000L).toInt(),
+                                                minutes = ((firstFocusMs % 3_600_000L) / 60_000L).toInt(),
                                                 lockType = LockType.PHONE_LOCK,
                                                 lockTrigger = LockTrigger.RESERVED,
-                                                durationMs = focusMin * 60_000L,
+                                                durationMs = firstFocusMs,
                                                 isPomodoro = true,
                                                 pomoFocusMinutes = focusMin,
                                                 pomoBreakMinutes = breakMin,
@@ -138,12 +132,12 @@ class AlarmReceiver : BroadcastReceiver() {
                                             )
                                         } else {
                                             TimerInfo(
-                                                hours = (totalDurationMs / 3_600_000L).toInt(),
-                                                minutes = ((totalDurationMs % 3_600_000L) / 60_000L).toInt(),
+                                                hours = (remainingMs / 3_600_000L).toInt(),
+                                                minutes = ((remainingMs % 3_600_000L) / 60_000L).toInt(),
                                                 lockType = if (apps.isEmpty()) LockType.PHONE_LOCK else LockType.APP_LOCK,
                                                 lockTrigger = LockTrigger.RESERVED,
                                                 blockedApps = apps,
-                                                durationMs = totalDurationMs,
+                                                durationMs = remainingMs,
                                                 startBootCount = BootSession.currentBootCount,
                                             )
                                         }
@@ -246,6 +240,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 } else if (settings.isDumbPhoneActive()) {
                     lockController.bringAppToFront()
                 }
+                lockController.checkpointActiveLocks()
             }
         }
     }
@@ -257,11 +252,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_REMINDER = "pony.tothemoon.focusguard.REMINDER"
         const val ACTION_REACTIVATE = "pony.tothemoon.focusguard.REACTIVATE"
         const val EXTRA_RESERVED_LOCK_ID = "reservedLockId"
-
-        private const val PRIORITY_NONE = 0
-        private const val PRIORITY_APP_LOCK = 1
-        private const val PRIORITY_DUMB_PHONE = 2
-        private const val PRIORITY_PHONE_LOCK = 3
+        const val EXTRA_SCHEDULED_START_MS = "scheduledStartMs"
     }
 }
 

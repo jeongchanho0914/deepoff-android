@@ -42,6 +42,8 @@ data class LockUsageEntity(
     val endAt: Long,
     val blackApps: String = "[]",
     val lockTrigger: String,
+    /** True when the session was ended early by an emergency unlock; such a session is broken. */
+    val endedEarly: Boolean = false,
 )
 
 @Entity(tableName = "promise_contracts")

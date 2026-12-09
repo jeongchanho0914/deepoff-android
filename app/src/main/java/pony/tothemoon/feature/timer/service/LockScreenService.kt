@@ -81,6 +81,12 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import pony.tothemoon.focusguard.core.time.BootSession
+import pony.tothemoon.core.safety.EmergencyUnlockState
+import pony.tothemoon.core.safety.EmergencyUnlockPolicy
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -335,6 +341,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         lifecycleScope.launch {
+            lockController.checkpointActiveLocks()
             val timer = timerPreference.activeTimerFlow.first()
             val settings = appSettingPreference.settingsFlow.first()
             if (timer == null || !timer.isActive()) {
@@ -422,6 +429,17 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                         timer = liveTimer,
                         settings = settings,
                         onEmergencyCall = { launchEmergencyDialer() },
+                        onBeginEmergencyWait = {
+                            lifecycleScope.launch { lockController.beginEmergencyWait()?.let { currentTimerState.value = it } }
+                        },
+                        onCancelEmergencyWait = {
+                            lifecycleScope.launch { lockController.cancelEmergencyWait()?.let { currentTimerState.value = it } }
+                        },
+                        onEmergencyUnlock = {
+                            lifecycleScope.launch {
+                                if (lockController.completeEmergencyUnlock()) stopSelf()
+                            }
+                        },
                         onLaunchAllowedApp = { pkg -> launchAllowedApp(pkg) },
                         onAdvancePomodoroPhase = { nextTimer ->
                             lifecycleScope.launch {
@@ -832,11 +850,110 @@ private val AUTO_STUDY_QUOTES = listOf(
     "남들이 쉴 때 집중하는 사람이 결국 이깁니다.",
 )
 
+/**
+ * 긴급 통화 옆의 대기형 비상 해제. 길게 누르면(1.2초) 30분 대기가 시작되고, 대기가 끝나면
+ * 해제할 수 있다. 대기 중에는 언제든 취소할 수 있다. 긴급 통화는 항상 그대로 열려 있다.
+ */
+@Composable
+private fun EmergencyActions(
+    timer: TimerInfo,
+    onEmergencyCall: () -> Unit,
+    onBeginEmergencyWait: () -> Unit,
+    onCancelEmergencyWait: () -> Unit,
+    onEmergencyUnlock: () -> Unit,
+    fontSizeSp: Int,
+    horizontalPaddingDp: Int,
+    verticalPaddingDp: Int,
+) {
+    var state by remember(timer.emergencyWait) { mutableStateOf<EmergencyUnlockState>(EmergencyUnlockState.Idle) }
+    LaunchedEffect(timer.emergencyWait) {
+        while (true) {
+            state = EmergencyUnlockPolicy.stateOf(
+                timer.emergencyWait,
+                System.currentTimeMillis(),
+                android.os.SystemClock.elapsedRealtime(),
+                BootSession.currentBootCount,
+            )
+            if (timer.emergencyWait == null || state == EmergencyUnlockState.Ready) break
+            delay(1_000L)
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        LiquidGlassPill(
+            active = false,
+            onClick = onEmergencyCall,
+        ) {
+            Text(
+                text = "긴급 통화",
+                color = FocusColors.TextSecondary,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = horizontalPaddingDp.dp, vertical = verticalPaddingDp.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        when (val current = state) {
+            EmergencyUnlockState.Idle -> {
+                var pressed by remember { mutableStateOf(false) }
+                Text(
+                    text = if (pressed) "계속 누르세요…" else "비상 해제 (1.2초 길게 누르기)",
+                    color = FocusColors.TextSecondary,
+                    fontSize = (fontSizeSp - 1).sp,
+                    modifier = Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    pressed = true
+                                    val startMs = android.os.SystemClock.uptimeMillis()
+                                    val released = withTimeoutOrNull(EmergencyUnlockPolicy.HOLD_MS) { tryAwaitRelease() }
+                                    val heldMs = if (released == null) {
+                                        EmergencyUnlockPolicy.HOLD_MS
+                                    } else {
+                                        android.os.SystemClock.uptimeMillis() - startMs
+                                    }
+                                    pressed = false
+                                    if (EmergencyUnlockPolicy.isHoldComplete(heldMs)) onBeginEmergencyWait()
+                                },
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+            is EmergencyUnlockState.Waiting -> {
+                val sec = (current.remainingMs / 1000L).coerceAtLeast(0L)
+                Text(
+                    text = String.format("비상 해제까지 %02d:%02d · 눌러서 취소", sec / 60, sec % 60),
+                    color = FocusColors.TextSecondary,
+                    fontSize = (fontSizeSp - 1).sp,
+                    modifier = Modifier
+                        .clickable(onClick = onCancelEmergencyWait)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+            EmergencyUnlockState.Ready -> {
+                Text(
+                    text = "지금 해제하기 (이번 세션은 중단으로 기록돼요)",
+                    color = FocusColors.PureWhite,
+                    fontSize = (fontSizeSp - 1).sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable(onClick = onEmergencyUnlock)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun LiquidGlassLockOverlay(
     timer: TimerInfo,
     settings: AppSettingsSnapshot,
     onEmergencyCall: () -> Unit,
+    onBeginEmergencyWait: () -> Unit,
+    onCancelEmergencyWait: () -> Unit,
+    onEmergencyUnlock: () -> Unit,
     onLaunchAllowedApp: (String) -> Unit,
     onAdvancePomodoroPhase: (TimerInfo) -> Unit,
     onRecordCompletion: () -> Unit,
@@ -864,6 +981,7 @@ private fun LiquidGlassLockOverlay(
                             startElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime(),
                             durationMs = timer.pomoBreakMinutes.coerceAtLeast(1) * 60_000L,
                             pomoIsBreakPhase = true,
+                            checkpoint = null,
                         )
                         onAdvancePomodoroPhase(breakTimer)
                         break
@@ -875,6 +993,7 @@ private fun LiquidGlassLockOverlay(
                             durationMs = timer.pomoFocusMinutes.coerceAtLeast(1) * 60_000L,
                             pomoCurrentRound = timer.pomoCurrentRound + 1,
                             pomoIsBreakPhase = false,
+                            checkpoint = null,
                         )
                         onAdvancePomodoroPhase(nextFocus)
                         break
@@ -1185,18 +1304,16 @@ private fun LiquidGlassLockOverlay(
                                     }
                                 }
 
-                                LiquidGlassPill(
-                                    active = false,
-                                    onClick = onEmergencyCall,
-                                ) {
-                                    Text(
-                                        text = "긴급 통화",
-                                        color = FocusColors.TextSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
-                                    )
-                                }
+                                EmergencyActions(
+                                    timer = timer,
+                                    onEmergencyCall = onEmergencyCall,
+                                    onBeginEmergencyWait = onBeginEmergencyWait,
+                                    onCancelEmergencyWait = onCancelEmergencyWait,
+                                    onEmergencyUnlock = onEmergencyUnlock,
+                                    fontSizeSp = 12,
+                                    horizontalPaddingDp = 20,
+                                    verticalPaddingDp = 9,
+                                )
                             }
                         }
                     } else {
@@ -1399,18 +1516,16 @@ private fun LiquidGlassLockOverlay(
                             }
                         }
 
-                        LiquidGlassPill(
-                            active = false,
-                            onClick = onEmergencyCall,
-                        ) {
-                            Text(
-                                text = "긴급 통화",
-                                color = FocusColors.TextSecondary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 11.dp),
-                            )
-                        }
+                        EmergencyActions(
+                            timer = timer,
+                            onEmergencyCall = onEmergencyCall,
+                            onBeginEmergencyWait = onBeginEmergencyWait,
+                            onCancelEmergencyWait = onCancelEmergencyWait,
+                            onEmergencyUnlock = onEmergencyUnlock,
+                            fontSizeSp = 13,
+                            horizontalPaddingDp = 24,
+                            verticalPaddingDp = 11,
+                        )
                     }
                         }
                     }
