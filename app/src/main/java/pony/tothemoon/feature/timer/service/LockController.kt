@@ -17,8 +17,12 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.datastore.EmergencySettingsStore
+import pony.tothemoon.core.safety.ClockMoment
+import pony.tothemoon.core.safety.EmergencyUnlockGate
 import pony.tothemoon.core.safety.EmergencyUnlockPolicy
-import pony.tothemoon.core.safety.EmergencyUnlockState
+import pony.tothemoon.core.safety.EmergencyWait
+import pony.tothemoon.core.safety.EmergencyWaitStore
 import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.core.safety.ForegroundServiceStartSafety
 import pony.tothemoon.core.safety.LockSafetyDecisions
@@ -35,7 +39,25 @@ class LockController @Inject constructor(
     private val lockUsageDao: LockUsageDao,
     private val lockScheduler: LockScheduler,
     private val json: Json,
+    emergencySettings: EmergencySettingsStore,
 ) {
+    private val emergencyGate = EmergencyUnlockGate(
+        settings = emergencySettings,
+        store = object : EmergencyWaitStore<TimerInfo> {
+            override suspend fun update(transform: (EmergencyWait?) -> EmergencyWait?): TimerInfo? =
+                timerPreference.updateEmergencyWait(transform)
+
+            override suspend fun currentWait(): EmergencyWait? = timerPreference.activeTimerFlow.first()?.emergencyWait
+        },
+        now = {
+            ClockMoment(
+                System.currentTimeMillis(),
+                android.os.SystemClock.elapsedRealtime(),
+                BootSession.currentBootCount,
+            )
+        },
+    )
+
     suspend fun startLock(timerInfo: TimerInfo) {
         if (!timerInfo.isActive()) return
         if (timerInfo.lockType == LockType.PHONE_LOCK &&
@@ -85,15 +107,11 @@ class LockController @Inject constructor(
         appSettingPreference.checkpointProtectionLocks()
     }
 
-    /** 비상 해제 대기를 시작한다. 이미 대기 중이면 처음 마감 시각을 그대로 유지한다. */
-    suspend fun beginEmergencyWait(): TimerInfo? = timerPreference.updateEmergencyWait { existing ->
-        EmergencyUnlockPolicy.begin(
-            existing,
-            System.currentTimeMillis(),
-            android.os.SystemClock.elapsedRealtime(),
-            BootSession.currentBootCount,
-        )
-    }
+    /**
+     * 비상 해제 대기를 시작한다. 이미 대기 중이면 처음 마감 시각을 그대로 유지한다.
+     * 설정에서 긴급 해제를 껐으면 거절하고 null을 돌려준다(대기는 저장되지 않는다). 대기 길이는 설정을 따른다.
+     */
+    suspend fun beginEmergencyWait(): TimerInfo? = emergencyGate.begin()
 
     suspend fun cancelEmergencyWait(): TimerInfo? =
         timerPreference.updateEmergencyWait { EmergencyUnlockPolicy.cancel() }
@@ -103,14 +121,8 @@ class LockController @Inject constructor(
      * 해제한 세션은 일찍 끝난 기록(깨진 세션)으로 남는다.
      */
     suspend fun completeEmergencyUnlock(): Boolean {
+        if (!emergencyGate.mayComplete()) return false
         val timer = timerPreference.activeTimerFlow.first() ?: return false
-        val state = EmergencyUnlockPolicy.stateOf(
-            timer.emergencyWait,
-            System.currentTimeMillis(),
-            android.os.SystemClock.elapsedRealtime(),
-            BootSession.currentBootCount,
-        )
-        if (state != EmergencyUnlockState.Ready) return false
         completeLock(timer, recordUsage = true, endedEarly = true)
         return true
     }
