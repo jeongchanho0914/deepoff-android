@@ -76,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
-import pony.tothemoon.core.license.LicenseStatus
 import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.feature.timer.service.LockController
 import pony.tothemoon.focusguard.ui.AuthGateScreen
@@ -201,23 +200,6 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onDeclineAndExit = { finish() },
                             )
-                        }
-
-                        state.licenseStatus == LicenseStatus.UNVERIFIED_INSTALLER -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .statusBarsPadding()
-                                    .navigationBarsPadding()
-                                    .padding(24.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = "Google Play 정식 유료 구매 설치가 필요합니다.",
-                                    color = palette.textPrimary,
-                                )
-                            }
                         }
 
                         currentUser == null -> {
