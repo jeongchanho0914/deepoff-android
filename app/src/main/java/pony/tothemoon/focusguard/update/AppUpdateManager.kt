@@ -62,6 +62,8 @@ data class AppUpdateInfo(
     val versionCode: Int,
     val versionName: String,
     val apkUrl: String,
+    /** Hex SHA-256 of the APK from version.json or the GitHub asset digest; blank when not published. */
+    val apkSha256: String = "",
     val releaseNotes: String = "",
     val forceUpdate: Boolean = false,
     val minSupportedVersionCode: Int = 0,
@@ -101,9 +103,10 @@ data class UpdateUiState(
 }
 
 /**
- * APK 직접 설치형(GitHub Private Releases 읽기 전용 토큰 / Google Drive / 일반 JSON) 자체 업데이트 엔진.
- * - GitHub Private Releases API(`api.github.com/repos/.../releases/latest`) 지원:
- *   읽기 전용 토큰(BuildConfig.UPDATE_GITHUB_TOKEN)으로 version.json & .apk 에셋을 안전하게 다운로드
+ * APK 직접 설치형(공개 GitHub Releases / Google Drive / 일반 JSON) 자체 업데이트 엔진.
+ * - 공개 GitHub Releases API(`api.github.com/repos/.../releases/latest`)를 토큰 없이 읽어
+ *   version.json & .apk 에셋을 받습니다. (Authorization 헤더·토큰 없음)
+ * - 다운로드한 APK는 SHA-256(공개된 경우)과 설치된 앱과 같은 서명 인증서인지 확인한 뒤에만 사용합니다.
  * - Google Drive 공유 링크 자동 직접 다운로드 변환도 함께 지원
  */
 object AppUpdateManager {
@@ -114,6 +117,7 @@ object AppUpdateManager {
     private const val KEY_ETAG = "release_etag"
     private const val KEY_CACHED_JSON = "cached_version_json"
     private const val KEY_CACHED_APK_URL = "cached_apk_url"
+    private const val KEY_CACHED_APK_SHA256 = "cached_apk_sha256"
     private const val KEY_CACHED_MANIFEST_URL = "cached_manifest_url"
 
     @Volatile
@@ -199,12 +203,10 @@ object AppUpdateManager {
     private fun openWithRedirects(
         startUrl: String,
         accept: String,
-        sendGithubAuth: Boolean,
         ifNoneMatch: String? = null,
     ): HttpURLConnection {
         var currentUrl = startUrl
         var redirects = 0
-        val token = BuildConfig.UPDATE_GITHUB_TOKEN.trim()
         while (true) {
             val parsed = runCatching { URL(currentUrl) }.getOrNull()
             val isGithubApi = parsed?.protocol.equals("https", true) &&
@@ -214,18 +216,13 @@ object AppUpdateManager {
                 instanceFollowRedirects = false
                 connectTimeout = 20_000
                 readTimeout = 60_000
-                setRequestProperty("Accept", if (isGithubApi) accept else "*/*")
-                setRequestProperty("User-Agent", "DeepOff-Updater/${BuildConfig.VERSION_NAME}")
-                if (!ifNoneMatch.isNullOrBlank() && redirects == 0) {
-                    setRequestProperty("If-None-Match", ifNoneMatch)
-                } else {
-                    setRequestProperty("Cache-Control", "no-cache")
-                }
-                // GitHub API 요청에만 Authorization 헤더 부착 (S3 등 리다이렉트 대상에는 전달하지 않음)
-                if (sendGithubAuth && isGithubApi && token.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                }
+                UpdatePolicy.requestHeaders(
+                    isGithubApi = isGithubApi,
+                    accept = accept,
+                    userAgent = "DeepOff-Updater/${BuildConfig.VERSION_NAME}",
+                    ifNoneMatch = ifNoneMatch,
+                    isFirstRequest = redirects == 0,
+                ).forEach { (k, v) -> setRequestProperty(k, v) }
             }
             val code = conn.responseCode
             if (code in listOf(301, 302, 303, 307, 308) && redirects < 6) {
@@ -251,9 +248,13 @@ object AppUpdateManager {
         val etag = prefs.getString(KEY_ETAG, null)?.takeIf { it.isNotBlank() } ?: return null to null
         val jsonStr = prefs.getString(KEY_CACHED_JSON, null)?.takeIf { it.isNotBlank() } ?: return null to null
         val cachedApkUrl = prefs.getString(KEY_CACHED_APK_URL, null).orEmpty()
+        val cachedSha = prefs.getString(KEY_CACHED_APK_SHA256, null).orEmpty()
         val parsed = runCatching {
             val base = parseVersionJson(JSONObject(jsonStr))
-            if (cachedApkUrl.isNotBlank()) base.copy(apkUrl = cachedApkUrl) else base
+            base.copy(
+                apkUrl = cachedApkUrl.ifBlank { base.apkUrl },
+                apkSha256 = base.apkSha256.ifBlank { cachedSha },
+            )
         }.getOrNull() ?: return null to null
         memManifestUrl = manifestUrl
         memEtag = etag
@@ -278,6 +279,7 @@ object AppUpdateManager {
             .putString(KEY_ETAG, etag)
             .putString(KEY_CACHED_JSON, rawVersionJson)
             .putString(KEY_CACHED_APK_URL, resolvedInfo.apkUrl)
+            .putString(KEY_CACHED_APK_SHA256, resolvedInfo.apkSha256)
             .apply()
     }
 
@@ -296,7 +298,7 @@ object AppUpdateManager {
                 loadCachedEtagAndInfo(context, directUrl)
             }
 
-            // GitHub Private Releases API 경로 지원 (ETag 304 캐시로 Rate Limit 0 소모)
+            // 공개 GitHub Releases API 경로 지원 (ETag 304 캐시로 Rate Limit 0 소모)
             val parsedDirect = runCatching { URL(directUrl) }.getOrNull()
             if (parsedDirect != null &&
                 parsedDirect.protocol.equals("https", true) &&
@@ -314,7 +316,6 @@ object AppUpdateManager {
             val conn = openWithRedirects(
                 startUrl = directUrl,
                 accept = "application/json",
-                sendGithubAuth = true,
                 ifNoneMatch = savedEtag,
             )
             try {
@@ -343,7 +344,6 @@ object AppUpdateManager {
         val conn = openWithRedirects(
             startUrl = releaseApiUrl,
             accept = "application/vnd.github+json",
-            sendGithubAuth = true,
             ifNoneMatch = savedEtag,
         )
         val (releaseJson, releaseEtag) = try {
@@ -360,28 +360,29 @@ object AppUpdateManager {
             conn.disconnect()
         }
 
-        val assets = releaseJson.optJSONArray("assets") ?: return null
-        var versionJsonAssetUrl: String? = null
-        var apkAssetApiUrl: String? = null
-        for (i in 0 until assets.length()) {
-            val a = assets.optJSONObject(i) ?: continue
-            val name = a.optString("name", "")
-            val apiUrl = a.optString("url", "")
-            if (name.equals("version.json", ignoreCase = true)) {
-                versionJsonAssetUrl = apiUrl
-            } else if (name.endsWith(".apk", ignoreCase = true)) {
-                apkAssetApiUrl = apiUrl
-            }
+        val assetsJson = releaseJson.optJSONArray("assets") ?: return null
+        val assets = (0 until assetsJson.length()).mapNotNull { i ->
+            val a = assetsJson.optJSONObject(i) ?: return@mapNotNull null
+            ReleaseAsset(
+                name = a.optString("name", ""),
+                downloadUrl = a.optString("browser_download_url", ""),
+                digest = a.optString("digest", "").ifBlank { null },
+            )
         }
+        val versionAsset = UpdatePolicy.selectVersionAsset(assets)
+        val apkAsset = UpdatePolicy.selectApkAsset(assets)
 
-        if (!versionJsonAssetUrl.isNullOrBlank()) {
-            val vConn = openWithRedirects(versionJsonAssetUrl, accept = "application/octet-stream", sendGithubAuth = true)
+        if (versionAsset != null) {
+            val vConn = openWithRedirects(versionAsset.downloadUrl, accept = "application/octet-stream")
             try {
                 if (vConn.responseCode in 200..299) {
                     val vBody = BufferedReader(InputStreamReader(vConn.inputStream, Charsets.UTF_8)).use { it.readText() }
                     val parsed = parseVersionJson(JSONObject(vBody))
-                    // Private 레포에서는 브라우저 download URL 대신 인증 가능한 Asset API URL 사용!
-                    val resolved = parsed.copy(apkUrl = apkAssetApiUrl ?: parsed.apkUrl)
+                    // 공개 저장소: 로그인 없이 받을 수 있는 브라우저 다운로드 URL을 그대로 사용
+                    val resolved = parsed.copy(
+                        apkUrl = apkAsset?.downloadUrl ?: parsed.apkUrl,
+                        apkSha256 = parsed.apkSha256.ifBlank { UpdatePolicy.sha256FromDigest(apkAsset?.digest).orEmpty() },
+                    )
                     saveCachedEtagAndInfo(context, releaseApiUrl, releaseEtag, vBody, resolved)
                     return resolved
                 }
@@ -481,6 +482,7 @@ object AppUpdateManager {
             versionCode = json.optInt("versionCode", BuildConfig.VERSION_CODE),
             versionName = json.optString("versionName", BuildConfig.VERSION_NAME),
             apkUrl = json.optString("apkUrl", "").trim(),
+            apkSha256 = json.optString("sha256", "").trim(),
             releaseNotes = json.optString("releaseNotes", "").trim(),
             forceUpdate = json.optBoolean("forceUpdate", false),
             minSupportedVersionCode = json.optInt("minSupportedVersionCode", 0),
@@ -579,10 +581,30 @@ object AppUpdateManager {
             if (e is CancellationException) throw e
         }.getOrNull() ?: return false
 
-        val installedCerts = extractSigningCertDigests(installedInfo)
-        val archiveCerts = extractSigningCertDigests(archiveInfo)
-        if (installedCerts.isEmpty() || archiveCerts.isEmpty()) return false
-        return installedCerts.any { it in archiveCerts }
+        return UpdatePolicy.isTrustedSignature(
+            installedCerts = extractSigningCertDigests(installedInfo),
+            archiveCerts = extractSigningCertDigests(archiveInfo),
+        )
+    }
+
+    private fun sha256Hex(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                md.update(buffer, 0, read)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** SHA-256(공개된 경우) + 서명 인증서 + 패키지명 검사를 모두 통과해야 true. */
+    private fun isTrustedDownload(context: Context, file: File, expectedSha256: String?): Boolean {
+        val verdict = UpdatePolicy.sha256Verdict(listOf(expectedSha256), sha256Hex(file))
+        if (verdict == Sha256Verdict.MISMATCH) return false
+        return isValidApkFile(context, file)
     }
 
     fun getCachedApkIfReady(context: Context, versionCode: Int): File? {
@@ -600,6 +622,7 @@ object AppUpdateManager {
         context: Context,
         versionCode: Int,
         rawApkUrl: String,
+        expectedSha256: String? = null,
         onProgress: (Int) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         getCachedApkIfReady(context, versionCode)?.let { cached ->
@@ -622,7 +645,6 @@ object AppUpdateManager {
         val conn = openWithRedirects(
             startUrl = directUrl,
             accept = "application/octet-stream",
-            sendGithubAuth = true,
         )
 
         try {
@@ -650,9 +672,9 @@ object AppUpdateManager {
             if (totalBytes > 0L && downloaded != totalBytes) {
                 throw IllegalStateException("다운로드가 완료되지 않았습니다 (${downloaded}/${totalBytes})")
             }
-            if (!isValidApkFile(context, tmpFile)) {
+            if (!isTrustedDownload(context, tmpFile, expectedSha256)) {
                 runCatching { tmpFile.delete() }
-                throw IllegalStateException("다운로드된 설치 파일이 손상되었습니다. 다시 시도해 주세요.")
+                throw IllegalStateException("다운로드된 설치 파일이 손상되었거나 서명이 달라요. 다시 시도해 주세요.")
             }
             if (apkFile.exists()) apkFile.delete()
             check(tmpFile.renameTo(apkFile)) { "APK 파일 저장 실패" }
@@ -674,6 +696,7 @@ object AppUpdateManager {
         context: Context,
         apkUrl: String,
         versionCode: Int = 0,
+        expectedSha256: String? = null,
     ): File? = withContext(Dispatchers.IO) {
         val directUrl = normalizeDirectDownloadUrl(apkUrl)
         if (directUrl.isBlank()) return@withContext null
@@ -683,6 +706,7 @@ object AppUpdateManager {
                     context = context,
                     versionCode = versionCode,
                     rawApkUrl = directUrl,
+                    expectedSha256 = expectedSha256,
                     onProgress = {},
                 )
             } else {
@@ -700,7 +724,6 @@ object AppUpdateManager {
                 val conn = openWithRedirects(
                     startUrl = directUrl,
                     accept = "application/octet-stream",
-                    sendGithubAuth = true,
                 )
                 try {
                     if (conn.responseCode !in 200..299) {
@@ -724,9 +747,9 @@ object AppUpdateManager {
                     if (totalBytes > 0L && downloaded != totalBytes) {
                         throw IllegalStateException("다운로드가 완료되지 않았습니다 (${downloaded}/${totalBytes})")
                     }
-                    if (!isValidApkFile(context, tmpFile)) {
+                    if (!isTrustedDownload(context, tmpFile, expectedSha256)) {
                         runCatching { tmpFile.delete() }
-                        throw IllegalStateException("다운로드된 설치 파일이 손상되었습니다. 다시 시도해 주세요.")
+                        throw IllegalStateException("다운로드된 설치 파일이 손상되었거나 서명이 달라요. 다시 시도해 주세요.")
                     }
                     if (targetFile.exists()) targetFile.delete()
                     check(tmpFile.renameTo(targetFile)) { "APK 사전 저장 실패" }

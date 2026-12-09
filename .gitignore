@@ -8,3 +8,5 @@ local.properties
 .cxx/
 *.iml
 .DS_Store
+site/e2e/shots/
+site/e2e/node_modules/

@@ -1,0 +1,7 @@
+{
+  "name": "deepoff-site-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node landing.e2e.mjs" },
+  "devDependencies": { "playwright": "^1.57.0" }
+}

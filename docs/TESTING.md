@@ -6,6 +6,10 @@ Each Gherkin scenario in `docs/specs/<node>.feature` maps to one test with the s
 
 The time-engine feature spec is `docs/specs/time-engine.feature`. Its scenarios map to `ElapsedCheckpointRemainingTest` (reboot and clock math), `ReservationPriorityTest` (late alarms and lock priority) and `EmergencyUnlockWaitTest` (the emergency wait state machine and early-unlock history), all JVM JUnit tests under `app/src/test/java/pony/tothemoon/`. The emergency button, the reboot behaviour and the late alarm on a real device are verified by the mission checker on its emulator.
 
+## 배포·업데이트 시나리오
+
+`docs/specs/distribution.feature`의 시나리오는 `app/src/test/java/pony/tothemoon/focusguard/update/UpdatePolicyTest.kt`의 같은 제목 테스트로 실행돼요(에셋 선택, 버전 비교, SHA-256 판정, 서명 인증서 판정, 요청 헤더에 Authorization 없음). 소개 페이지는 `site/e2e`의 Playwright 스크립트(`cd site/e2e && npm install && npm test`)로 390px·1280px에서 확인해요.
+
 ## Firestore 규칙
 
 규칙 변경과 프로필 경로 변경은 로컬 Firestore 에뮬레이터에서 검증합니다.

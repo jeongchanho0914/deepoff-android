@@ -2,6 +2,8 @@
 
 - [보안 변경과 남은 위험](SECURITY-NOTES.md)
 - [보안 시나리오](specs/security.feature)
+- [배포·업데이트 시나리오](specs/distribution.feature): 설치처 무관 실행, 토큰 없는 공개 업데이트 채널, SHA-256·서명 검사.
+- [소개 페이지와 배포 안내](../site/README.md): 랜딩 페이지 게시 방법, 릴리스 만들기, 서명 키 관리.
 - [Lock safety behavior](LOCK_SAFETY.md): screen-off handling, system package exceptions, calls, alarms, reminders, reboot initialization, reboot-proof remaining time, late reservations, and the emergency unlock wait.
 - [Stability feature spec](specs/stability.feature): regression scenarios for the stability node.
 - [Time engine feature spec](specs/time-engine.feature): scenarios for reboot/clock accuracy, late reservations, lock priority, and the emergency unlock wait.
