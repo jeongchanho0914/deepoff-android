@@ -2,8 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 1회 유료 설치 앱(Google Play Paid App) 라이선스 확인 + AI 상담원 네트워크 + APK 자체 업데이트 -->
-    <uses-permission android:name="com.android.vending.CHECK_LICENSE" />
+    <!-- 네트워크 + APK 자체 업데이트(공개 GitHub Releases) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
