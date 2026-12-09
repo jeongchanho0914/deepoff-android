@@ -85,6 +85,10 @@ import pony.tothemoon.focusguard.ui.BlockTab
 import pony.tothemoon.focusguard.ui.DeepOffOnboardingScreen
 import pony.tothemoon.focusguard.ui.DumbPhoneHomeScreen
 import pony.tothemoon.focusguard.ui.FocusGuardProTheme
+import pony.tothemoon.focusguard.ui.theme.ThemeMode
+import pony.tothemoon.focusguard.ui.theme.ThemeSettings
+import pony.tothemoon.core.datastore.AppSettingPreference
+import javax.inject.Inject
 import pony.tothemoon.focusguard.ui.FriendsLeaderboardScreen
 import pony.tothemoon.focusguard.ui.ImmediateLockTab
 import pony.tothemoon.focusguard.ui.LiquidGlassBackdrop
@@ -111,6 +115,9 @@ private data class NavTabItem(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    @Inject
+    lateinit var appSettingPreference: AppSettingPreference
     @javax.inject.Inject lateinit var usageRepository: pony.tothemoon.core.usage.UsageRepository
     private var blockReasonDialog by mutableStateOf<String?>(null)
 
@@ -185,7 +192,10 @@ class MainActivity : ComponentActivity() {
             val shouldShowWhatsNew by viewModel.shouldShowWhatsNew.collectAsState()
             val whatsNewSlides by viewModel.whatsNewSlides.collectAsState()
 
-            FocusGuardProTheme(darkTheme = darkThemeEnabled) {
+            val themeSettings by appSettingPreference.themeSettingsFlow.collectAsState(
+                initial = ThemeSettings(mode = if (darkThemeEnabled) ThemeMode.DARK else ThemeMode.LIGHT),
+            )
+            FocusGuardProTheme(settings = themeSettings) {
                 val palette = LocalDeepOffPalette.current
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 val termsPrefs = remember { getSharedPreferences("deepoff_terms_prefs", MODE_PRIVATE) }
