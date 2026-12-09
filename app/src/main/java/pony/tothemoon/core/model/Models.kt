@@ -2,7 +2,9 @@ package pony.tothemoon.core.model
 
 import android.os.SystemClock
 import kotlinx.serialization.Serializable
+import pony.tothemoon.core.safety.EmergencyWait
 import pony.tothemoon.focusguard.core.time.BootSession
+import pony.tothemoon.focusguard.core.time.ElapsedCheckpoint
 
 @Serializable
 data class AppInfo(
@@ -47,6 +49,10 @@ data class TimerInfo(
     val pomoCurrentRound: Int = 1,
     val pomoIsBreakPhase: Boolean = false,
     val startBootCount: Int = -1,
+    /** Remaining time saved on the monotonic clock, so a reboot subtracts only real elapsed time. */
+    val checkpoint: ElapsedCheckpoint? = null,
+    /** A running emergency-unlock wait, saved with the lock so it survives a reboot. */
+    val emergencyWait: EmergencyWait? = null,
 ) {
     /**
      * 같은 부팅 세션에서는 단조 시계(elapsedRealtime)로 시간 조작을 방어하고,
@@ -68,6 +74,7 @@ data class TimerInfo(
             startBootCount = startBootCount,
             endWallMs = endWallMs,
             durationMs = durationMs,
+            checkpoint = checkpoint,
         )
     }
 

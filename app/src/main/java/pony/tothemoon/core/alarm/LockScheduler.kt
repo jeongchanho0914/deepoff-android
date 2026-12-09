@@ -42,6 +42,7 @@ class LockScheduler @Inject constructor(
             requestCode = lock.id * 10 + 1,
             action = AlarmReceiver.ACTION_ALARM_ALERT,
             reservedLockId = lock.id,
+            scheduledStartMs = nextStartMs,
         )
         if (lock.hasReminder) {
             val reminderMs = nextStartMs - 10 * 60 * 1000L
@@ -212,9 +213,15 @@ class LockScheduler @Inject constructor(
             .toSet()
     }
 
-    private fun scheduleExact(triggerAtMs: Long, requestCode: Int, action: String, reservedLockId: Int) {
+    private fun scheduleExact(
+        triggerAtMs: Long,
+        requestCode: Int,
+        action: String,
+        reservedLockId: Int,
+        scheduledStartMs: Long? = null,
+    ) {
         val am = alarmManager ?: return
-        val pi = buildPendingIntent(requestCode, action, reservedLockId)
+        val pi = buildPendingIntent(requestCode, action, reservedLockId, scheduledStartMs)
         setExactSafely(am, triggerAtMs, pi)
     }
 
@@ -226,10 +233,17 @@ class LockScheduler @Inject constructor(
         }
     }
 
-    private fun buildPendingIntent(requestCode: Int, action: String, reservedLockId: Int): PendingIntent {
+    private fun buildPendingIntent(
+        requestCode: Int,
+        action: String,
+        reservedLockId: Int,
+        scheduledStartMs: Long? = null,
+    ): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             this.action = action
             putExtra(AlarmReceiver.EXTRA_RESERVED_LOCK_ID, reservedLockId)
+            // 알람이 Doze로 늦게 울려도 예약 종료 시각을 계산할 수 있게 예정 시작 시각을 싣는다.
+            if (scheduledStartMs != null) putExtra(AlarmReceiver.EXTRA_SCHEDULED_START_MS, scheduledStartMs)
         }
         return PendingIntent.getBroadcast(
             context,

@@ -13,8 +13,25 @@ import android.provider.Settings
  */
 object BootSession {
 
+    /** Longest device-off time that the wall clock is allowed to remove from a lock after a reboot. */
+    const val MAX_PLAUSIBLE_DOWNTIME_MS = 12L * 60L * 60L * 1000L
+
+    /**
+     * After a reboot, a wall-clock jump may remove time from a lock, but never all of it at once:
+     * this much of the real remaining time stays, counting down with uptime.
+     */
+    const val REBOOT_FLOOR_MS = 5L * 60L * 1000L
+
     @Volatile
     var currentBootCount: Int = -1
+        private set
+
+    /**
+     * True when the wall clock is network-provided ([Settings.Global.AUTO_TIME] on), so the time the
+     * device was off can be counted after a reboot. With manual time only uptime is counted.
+     */
+    @Volatile
+    var wallClockTrusted: Boolean = false
         private set
 
     fun init(context: Context): Int {
@@ -22,6 +39,9 @@ object BootSession {
             Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
         }.getOrDefault(-1)
         currentBootCount = bootCount
+        wallClockTrusted = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.AUTO_TIME, 0) == 1
+        }.getOrDefault(false)
         return bootCount
     }
 
@@ -42,6 +62,15 @@ object BootSession {
      * - When both boot counts are `< 0` (e.g., unit tests without [init] or devices without
      *   `BOOT_COUNT`): uses monotonic clock if `startElapsedMs > 0L && nowElapsedMs >= startElapsedMs`,
      *   otherwise falls back to wall clock.
+     * - With a valid [checkpoint] (saved on the monotonic clock while the lock was running):
+     *   - same boot: `checkpoint.remainingMs - (nowElapsedMs - checkpoint.elapsedRealtimeMs)`;
+     *     the wall clock is never read.
+     *   - after a reboot: only real elapsed time is subtracted. Uptime since boot always counts. The
+     *     wall-clock delta since the checkpoint counts for the time the device was off only when
+     *     [wallClockTrusted], never when the clock went backwards, and at most
+     *     [MAX_PLAUSIBLE_DOWNTIME_MS]. A wall-clock jump can never end the lock at once: up to
+     *     [REBOOT_FLOOR_MS] of uptime-based time is kept, counting down with uptime. The lock can
+     *     never grow and never becomes permanent, because uptime always counts down.
      */
     fun computeRemainingMillis(
         nowWallMs: Long,
@@ -52,9 +81,21 @@ object BootSession {
         startBootCount: Int,
         endWallMs: Long,
         durationMs: Long,
+        checkpoint: ElapsedCheckpoint? = null,
+        wallClockTrusted: Boolean = BootSession.wallClockTrusted,
     ): Long {
         if (endWallMs <= 0L) return 0L
         if (durationMs <= 0L) return (endWallMs - nowWallMs).coerceAtLeast(0L)
+
+        if (checkpoint != null && checkpoint.remainingMs >= 0L &&
+            checkpoint.bootCount >= 0 && currentBootCount >= 0
+        ) {
+            if (checkpoint.bootCount == currentBootCount) {
+                val elapsed = (nowElapsedMs - checkpoint.elapsedRealtimeMs).coerceAtLeast(0L)
+                return (checkpoint.remainingMs - elapsed).coerceIn(0L, durationMs)
+            }
+            return remainingAfterReboot(checkpoint, nowWallMs, nowElapsedMs, wallClockTrusted, durationMs)
+        }
 
         val sameKnownBoot =
             startBootCount >= 0 && currentBootCount >= 0 && startBootCount == currentBootCount
@@ -68,5 +109,29 @@ object BootSession {
         }
 
         return (endWallMs - nowWallMs).coerceIn(0L, durationMs)
+    }
+
+    private fun remainingAfterReboot(
+        checkpoint: ElapsedCheckpoint,
+        nowWallMs: Long,
+        nowElapsedMs: Long,
+        wallClockTrusted: Boolean,
+        durationMs: Long,
+    ): Long {
+        val uptime = nowElapsedMs.coerceAtLeast(0L)
+        val wallDelta = nowWallMs - checkpoint.wallMs
+        val downtime = if (wallClockTrusted && wallDelta > uptime) {
+            minOf(wallDelta - uptime, MAX_PLAUSIBLE_DOWNTIME_MS)
+        } else {
+            0L
+        }
+        val byUptime = (checkpoint.remainingMs - uptime).coerceAtLeast(0L)
+        val byWall = (checkpoint.remainingMs - uptime - downtime).coerceAtLeast(0L)
+        val floor = if (downtime > 0L) {
+            minOf(byUptime, (REBOOT_FLOOR_MS - uptime).coerceAtLeast(0L))
+        } else {
+            0L
+        }
+        return maxOf(byWall, floor).coerceIn(0L, durationMs)
     }
 }

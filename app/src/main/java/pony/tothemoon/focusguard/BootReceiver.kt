@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import pony.tothemoon.core.alarm.LockScheduler
+import pony.tothemoon.core.alarm.LockStrength
+import pony.tothemoon.core.alarm.ReservationLockMapping
+import pony.tothemoon.core.alarm.ReservationPriority
 import pony.tothemoon.core.database.ReservedLockDao
 import pony.tothemoon.core.database.ReservedLockEntity
 import pony.tothemoon.core.datastore.AppSettingPreference
@@ -97,6 +100,9 @@ class BootReceiver : BroadcastReceiver() {
                     lockController.bringAppToFront()
                 }
 
+                // 재부팅 직후 남은 시간을 새 부팅 기준으로 다시 고정한다 (이후 시계 변경으로 끝나지 않게).
+                lockController.checkpointActiveLocks()
+
                 // 부팅 시점에 이미 진행 구간 안에 있는 예약 잠금(예: 22:59 전원 OFF -> 23:05 부팅, 23:00~07:00 예약) 즉시 복구
                 activateCurrentlyActiveReservationsIfNeeded()
             } finally {
@@ -114,19 +120,7 @@ class BootReceiver : BroadcastReceiver() {
         val currentTimer = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
         val latestSettings = appSettingPreference.settingsFlow.first()
 
-        val activeTimerPriority = when (currentTimer?.lockType) {
-            LockType.PHONE_LOCK -> PRIORITY_PHONE_LOCK
-            LockType.APP_LOCK -> PRIORITY_APP_LOCK
-            null -> PRIORITY_NONE
-        }
-        val dumbPriority = if (latestSettings.isDumbPhoneActive()) PRIORITY_DUMB_PHONE else PRIORITY_NONE
-        val currentPriority = maxOf(activeTimerPriority, dumbPriority)
-        val currentRemainingMs = when (currentPriority) {
-            PRIORITY_PHONE_LOCK -> currentTimer?.remainingMillis() ?: 0L
-            PRIORITY_DUMB_PHONE -> latestSettings.dumbPhoneRemainingMillis()
-            PRIORITY_APP_LOCK -> currentTimer?.remainingMillis() ?: 0L
-            else -> 0L
-        }
+        val activeLock = ReservationLockMapping.activeState(currentTimer, latestSettings)
 
         val best = activeReservations.mapNotNull { entity ->
             val remainingMs = computeRemainingMillisForActiveReservation(entity, now)
@@ -137,21 +131,18 @@ class BootReceiver : BroadcastReceiver() {
                 runCatching { json.decodeFromString<List<AppInfo>>(entity.blackApps) }
                     .getOrDefault(emptyList())
             }
-            val priority = when {
-                entity.isDumbPhone -> PRIORITY_DUMB_PHONE
-                entity.isPomodoro -> PRIORITY_PHONE_LOCK
-                apps.isEmpty() -> PRIORITY_PHONE_LOCK
-                else -> PRIORITY_APP_LOCK
-            }
-            ActiveReservationCandidate(entity, apps, priority, remainingMs)
+            val strength = ReservationLockMapping.strengthOf(
+                isDumbPhone = entity.isDumbPhone,
+                isPomodoro = entity.isPomodoro,
+                hasBlockedApps = apps.isNotEmpty(),
+            )
+            ActiveReservationCandidate(entity, apps, strength, remainingMs)
         }.maxWithOrNull(
-            compareBy<ActiveReservationCandidate> { it.priority }
+            compareBy<ActiveReservationCandidate> { it.strength }
                 .thenBy { it.remainingMs },
         ) ?: return
 
-        val shouldActivate = best.priority > currentPriority ||
-            (best.priority == currentPriority && best.remainingMs > currentRemainingMs)
-        if (!shouldActivate) return
+        if (!ReservationPriority.shouldActivate(activeLock, best.strength, best.remainingMs)) return
 
         val entity = best.entity
         if (entity.isDumbPhone) {
@@ -223,7 +214,7 @@ class BootReceiver : BroadcastReceiver() {
     private data class ActiveReservationCandidate(
         val entity: ReservedLockEntity,
         val apps: List<AppInfo>,
-        val priority: Int,
+        val strength: LockStrength,
         val remainingMs: Long,
     )
 
@@ -235,10 +226,5 @@ class BootReceiver : BroadcastReceiver() {
             "android.intent.action.QUICKBOOT_POWERON",
             "com.htc.intent.action.QUICKBOOT_POWERON",
         )
-
-        private const val PRIORITY_NONE = 0
-        private const val PRIORITY_APP_LOCK = 1
-        private const val PRIORITY_DUMB_PHONE = 2
-        private const val PRIORITY_PHONE_LOCK = 3
     }
 }

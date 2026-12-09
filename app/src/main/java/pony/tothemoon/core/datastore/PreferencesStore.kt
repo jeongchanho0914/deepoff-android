@@ -3,6 +3,7 @@ package pony.tothemoon.core.datastore
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -23,6 +24,8 @@ import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.ShortFormPlatform
 import pony.tothemoon.core.model.TimerInfo
 import pony.tothemoon.focusguard.core.time.BootSession
+import pony.tothemoon.core.safety.EmergencyWait
+import pony.tothemoon.focusguard.core.time.ElapsedCheckpoint
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -37,6 +40,38 @@ private val Context.timerDataStore: DataStore<Preferences> by preferencesDataSto
     name = "timer_state",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
+
+/** DataStore keys that persist one [ElapsedCheckpoint] for a lock stored in the app settings. */
+internal class CheckpointKeys(prefix: String) {
+    private val remaining = longPreferencesKey("${prefix}_cp_remaining_ms")
+    private val elapsed = longPreferencesKey("${prefix}_cp_elapsed_ms")
+    private val wall = longPreferencesKey("${prefix}_cp_wall_ms")
+    private val boot = intPreferencesKey("${prefix}_cp_boot_count")
+
+    fun read(prefs: Preferences): ElapsedCheckpoint? {
+        val remainingMs = prefs[remaining] ?: return null
+        return ElapsedCheckpoint(
+            remainingMs = remainingMs,
+            elapsedRealtimeMs = prefs[elapsed] ?: return null,
+            wallMs = prefs[wall] ?: return null,
+            bootCount = prefs[boot] ?: return null,
+        )
+    }
+
+    fun write(prefs: MutablePreferences, checkpoint: ElapsedCheckpoint) {
+        prefs[remaining] = checkpoint.remainingMs
+        prefs[elapsed] = checkpoint.elapsedRealtimeMs
+        prefs[wall] = checkpoint.wallMs
+        prefs[boot] = checkpoint.bootCount
+    }
+
+    fun clear(prefs: MutablePreferences) {
+        prefs.remove(remaining)
+        prefs.remove(elapsed)
+        prefs.remove(wall)
+        prefs.remove(boot)
+    }
+}
 
 data class AppSettingsSnapshot(
     val defaultLockType: LockType = LockType.PHONE_LOCK,
@@ -56,11 +91,13 @@ data class AppSettingsSnapshot(
     val dumbPhoneStartElapsedMs: Long = 0L,
     val dumbPhoneDurationMs: Long = 0L,
     val dumbPhoneBootCount: Int = -1,
+    val dumbPhoneCheckpoint: ElapsedCheckpoint? = null,
     val blockSettingsLockedUntilMillis: Long = 0L,
     val blockLockStartWallMs: Long = 0L,
     val blockLockStartElapsedMs: Long = 0L,
     val blockLockDurationMs: Long = 0L,
     val blockLockBootCount: Int = -1,
+    val blockLockCheckpoint: ElapsedCheckpoint? = null,
     val uiThemeStyle: String = "GLASS", // "GLASS" (현재 DeepOff) or "CLASSIC" (원래 잠글시간)
     val dangerModeEnabled: Boolean = false,
     val blockedShortForms: Set<ShortFormPlatform> = emptySet(),
@@ -103,6 +140,7 @@ data class AppSettingsSnapshot(
             startBootCount = dumbPhoneBootCount,
             endWallMs = dumbPhoneEndAtMillis,
             durationMs = dumbPhoneDurationMs,
+            checkpoint = dumbPhoneCheckpoint,
         )
     }
 
@@ -135,6 +173,7 @@ data class AppSettingsSnapshot(
             startBootCount = blockLockBootCount,
             endWallMs = blockSettingsLockedUntilMillis,
             durationMs = blockLockDurationMs,
+            checkpoint = blockLockCheckpoint,
         )
     }
 
@@ -187,6 +226,8 @@ class AppSettingPreference @Inject constructor(
         val BLOCK_LOCK_START_ELAPSED = longPreferencesKey("block_lock_start_elapsed_ms")
         val BLOCK_LOCK_DURATION = longPreferencesKey("block_lock_duration_ms")
         val BLOCK_LOCK_BOOT_COUNT = intPreferencesKey("block_settings_lock_boot_count")
+        val DUMB_PHONE_CP = CheckpointKeys("dumb_phone")
+        val BLOCK_LOCK_CP = CheckpointKeys("block_lock")
         val UI_THEME_STYLE = stringPreferencesKey("ui_theme_style")
         val DANGER_MODE_ENABLED = booleanPreferencesKey("danger_mode_enabled")
         val BLOCK_YOUTUBE_SHORTS = booleanPreferencesKey("block_youtube_shorts")
@@ -245,11 +286,13 @@ class AppSettingPreference @Inject constructor(
             dumbPhoneStartElapsedMs = prefs[Keys.DUMB_PHONE_START_ELAPSED] ?: 0L,
             dumbPhoneDurationMs = prefs[Keys.DUMB_PHONE_DURATION] ?: 0L,
             dumbPhoneBootCount = prefs[Keys.DUMB_PHONE_BOOT_COUNT] ?: -1,
+            dumbPhoneCheckpoint = Keys.DUMB_PHONE_CP.read(prefs),
             blockSettingsLockedUntilMillis = prefs[Keys.BLOCK_SETTINGS_LOCKED_UNTIL] ?: 0L,
             blockLockStartWallMs = prefs[Keys.BLOCK_LOCK_START_WALL] ?: 0L,
             blockLockStartElapsedMs = prefs[Keys.BLOCK_LOCK_START_ELAPSED] ?: 0L,
             blockLockDurationMs = prefs[Keys.BLOCK_LOCK_DURATION] ?: 0L,
             blockLockBootCount = prefs[Keys.BLOCK_LOCK_BOOT_COUNT] ?: -1,
+            blockLockCheckpoint = Keys.BLOCK_LOCK_CP.read(prefs),
             uiThemeStyle = prefs[Keys.UI_THEME_STYLE] ?: "GLASS",
             dangerModeEnabled = prefs[Keys.DANGER_MODE_ENABLED] ?: false,
             blockedShortForms = shortForms,
@@ -431,6 +474,7 @@ class AppSettingPreference @Inject constructor(
                 it[Keys.DUMB_PHONE_START_ELAPSED] = 0L
                 it[Keys.DUMB_PHONE_DURATION] = 0L
                 it[Keys.DUMB_PHONE_BOOT_COUNT] = -1
+                Keys.DUMB_PHONE_CP.clear(it)
             } else if (endAtMillis != null) {
                 val nowWall = System.currentTimeMillis()
                 val nowElapsed = android.os.SystemClock.elapsedRealtime()
@@ -440,6 +484,55 @@ class AppSettingPreference @Inject constructor(
                 it[Keys.DUMB_PHONE_START_ELAPSED] = nowElapsed
                 it[Keys.DUMB_PHONE_DURATION] = duration
                 it[Keys.DUMB_PHONE_BOOT_COUNT] = BootSession.currentBootCount
+                Keys.DUMB_PHONE_CP.clear(it)
+            }
+        }
+    }
+
+    /**
+     * Saves the remaining time of the dumb-phone and block-settings locks on the monotonic clock.
+     * After a reboot the first call re-anchors the locks to the new boot, so a later wall-clock change
+     * cannot end them.
+     */
+    suspend fun checkpointProtectionLocks() {
+        val bootCount = BootSession.currentBootCount
+        if (bootCount < 0) return
+        context.appSettingDataStore.edit {
+            val nowWall = System.currentTimeMillis()
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val dumbEnd = it[Keys.DUMB_PHONE_END_AT] ?: 0L
+            if ((it[Keys.DUMB_PHONE_ENABLED] ?: false) && dumbEnd > 0L) {
+                val remaining = BootSession.computeRemainingMillis(
+                    nowWallMs = nowWall,
+                    nowElapsedMs = nowElapsed,
+                    currentBootCount = bootCount,
+                    startWallMs = it[Keys.DUMB_PHONE_START_WALL] ?: 0L,
+                    startElapsedMs = it[Keys.DUMB_PHONE_START_ELAPSED] ?: 0L,
+                    startBootCount = it[Keys.DUMB_PHONE_BOOT_COUNT] ?: -1,
+                    endWallMs = dumbEnd,
+                    durationMs = it[Keys.DUMB_PHONE_DURATION] ?: 0L,
+                    checkpoint = Keys.DUMB_PHONE_CP.read(it),
+                )
+                if (remaining > 0L) {
+                    Keys.DUMB_PHONE_CP.write(it, ElapsedCheckpoint(remaining, nowElapsed, nowWall, bootCount))
+                }
+            }
+            val blockEnd = it[Keys.BLOCK_SETTINGS_LOCKED_UNTIL] ?: 0L
+            if (blockEnd > 0L) {
+                val remaining = BootSession.computeRemainingMillis(
+                    nowWallMs = nowWall,
+                    nowElapsedMs = nowElapsed,
+                    currentBootCount = bootCount,
+                    startWallMs = it[Keys.BLOCK_LOCK_START_WALL] ?: 0L,
+                    startElapsedMs = it[Keys.BLOCK_LOCK_START_ELAPSED] ?: 0L,
+                    startBootCount = it[Keys.BLOCK_LOCK_BOOT_COUNT] ?: -1,
+                    endWallMs = blockEnd,
+                    durationMs = it[Keys.BLOCK_LOCK_DURATION] ?: 0L,
+                    checkpoint = Keys.BLOCK_LOCK_CP.read(it),
+                )
+                if (remaining > 0L) {
+                    Keys.BLOCK_LOCK_CP.write(it, ElapsedCheckpoint(remaining, nowElapsed, nowWall, bootCount))
+                }
             }
         }
     }
@@ -460,6 +553,7 @@ class AppSettingPreference @Inject constructor(
                     startBootCount = it[Keys.BLOCK_LOCK_BOOT_COUNT] ?: -1,
                     endWallMs = existingEndMs,
                     durationMs = it[Keys.BLOCK_LOCK_DURATION] ?: 0L,
+                    checkpoint = Keys.BLOCK_LOCK_CP.read(it),
                 )
             } else {
                 0L
@@ -472,6 +566,7 @@ class AppSettingPreference @Inject constructor(
                 it[Keys.BLOCK_LOCK_START_ELAPSED] = 0L
                 it[Keys.BLOCK_LOCK_DURATION] = 0L
                 it[Keys.BLOCK_LOCK_BOOT_COUNT] = -1
+                Keys.BLOCK_LOCK_CP.clear(it)
             } else {
                 val maxDurationMs = MAX_BLOCK_SETTINGS_LOCK_MINUTES * 60_000L
                 val duration = (untilMillis - nowWall).coerceIn(0L, maxDurationMs)
@@ -482,6 +577,7 @@ class AppSettingPreference @Inject constructor(
                 it[Keys.BLOCK_LOCK_START_ELAPSED] = nowElapsed
                 it[Keys.BLOCK_LOCK_DURATION] = duration
                 it[Keys.BLOCK_LOCK_BOOT_COUNT] = currentBoot
+                Keys.BLOCK_LOCK_CP.clear(it)
             }
         }
     }
@@ -621,6 +717,47 @@ class TimerPreference @Inject constructor(
                 prefs[activeTimerKey] = json.encodeToString(toSave)
             }
         }
+    }
+
+    /**
+     * Saves the active lock's remaining time (and a running emergency wait) on the monotonic clock.
+     * After a reboot the first call re-anchors the lock to the new boot. Returns the stored timer.
+     */
+    suspend fun checkpointActiveTimer(): TimerInfo? {
+        val bootCount = BootSession.currentBootCount
+        var result: TimerInfo? = null
+        context.timerDataStore.edit { prefs ->
+            val timer = prefs[activeTimerKey]?.let { raw ->
+                runCatching { json.decodeFromString<TimerInfo>(raw) }.getOrNull()
+            } ?: return@edit
+            result = timer
+            if (bootCount < 0) return@edit
+            val nowWall = System.currentTimeMillis()
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val remaining = timer.remainingMillis(nowWall, nowElapsed, bootCount)
+            if (remaining <= 0L) return@edit
+            val updated = timer.copy(
+                checkpoint = ElapsedCheckpoint(remaining, nowElapsed, nowWall, bootCount),
+                emergencyWait = timer.emergencyWait?.withCheckpoint(nowWall, nowElapsed, bootCount),
+            )
+            prefs[activeTimerKey] = json.encodeToString(updated)
+            result = updated
+        }
+        return result
+    }
+
+    /** Applies [transform] to the active lock's emergency wait and returns the stored timer. */
+    suspend fun updateEmergencyWait(transform: (EmergencyWait?) -> EmergencyWait?): TimerInfo? {
+        var result: TimerInfo? = null
+        context.timerDataStore.edit { prefs ->
+            val timer = prefs[activeTimerKey]?.let { raw ->
+                runCatching { json.decodeFromString<TimerInfo>(raw) }.getOrNull()
+            } ?: return@edit
+            val updated = timer.copy(emergencyWait = transform(timer.emergencyWait))
+            prefs[activeTimerKey] = json.encodeToString(updated)
+            result = updated
+        }
+        return result
     }
 
     suspend fun recordTimeTamper(timestampMs: Long) {
