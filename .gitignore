@@ -10,3 +10,4 @@ local.properties
 .DS_Store
 site/e2e/shots/
 site/e2e/node_modules/
+firestore-debug.log
