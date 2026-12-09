@@ -3087,7 +3087,7 @@ fun ProtectionSettingsTab(
                         title = "사용 정보 접근",
                         granted = state.permissions.usageStats,
                         onClick = {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                            pony.tothemoon.core.usage.UsageAccess.openSettings(context)
                         },
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = palette.divider)

@@ -1510,22 +1510,7 @@ class MainViewModel @Inject constructor(
 
     fun refreshPermissions() {
         val overlay = Settings.canDrawOverlays(context)
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        @Suppress("DEPRECATION")
-        val usageMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName,
-            )
-        } else {
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName,
-            )
-        }
-        val usageStats = usageMode == AppOpsManager.MODE_ALLOWED
+        val usageStats = pony.tothemoon.core.usage.UsageAccess.isGranted(context)
 
         val enabledServices = Settings.Secure.getString(
             context.contentResolver,

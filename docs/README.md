@@ -9,6 +9,8 @@
 - [Time engine feature spec](specs/time-engine.feature): scenarios for reboot/clock accuracy, late reservations, lock priority, and the emergency unlock wait.
 - [Short-form blocking and URL matching](SHORTS_BLOCK.md): URL normalization, in-app browser and PWA surfaces, short-form screen signatures.
 - [Short-form blocking feature spec](specs/shorts-block.feature): scenarios mapped to the JUnit tests in `core/web/`.
+- [사용 시간·목표·감정 단계·긴급 해제 설정](USAGE_GOALS.md): 기기 안 사용 시간 계산, 목표, 감정 5단계, 단계 알림, 긴급 해제 켜기/끄기.
+- [사용 시간·목표 시나리오](specs/usage-goals.feature): `core/usage/`와 `core/safety/EmergencyUnlockGateTest`의 JUnit 테스트와 같은 제목.
 - [Testing guide / 로컬 테스트 안내](TESTING.md): the local unit-test command and the spec-to-test convention.
 
 - [프로필 캐릭터와 친구 알람](FRIEND_ALARMS.md): 캐릭터 저장, 친구에게만 보내는 알람, 푸시 없는 전달과 지연, 집중 잠금 중 울림.
