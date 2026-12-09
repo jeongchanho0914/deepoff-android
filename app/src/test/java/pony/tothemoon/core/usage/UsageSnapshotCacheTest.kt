@@ -79,8 +79,10 @@ class UsageSnapshotCacheTest {
     fun snapshotCarriesTodayYesterdayCategoriesAndLabels() {
         val ys = DayBoundary.startOfDayMs(day.minusDays(1), seoul)
         val ts = DayBoundary.startOfDayMs(day, seoul)
-        source.provider = { s, _ ->
-            if (s == ts) listOf(
+        // Today's query is the one that reaches past today's start (it may begin earlier, to see an app
+        // already in front at midnight); yesterday's ends exactly at today's start.
+        source.provider = { _, e ->
+            if (e > ts) listOf(
                 UsageEventRecord("yt", UsageEventKind.FOREGROUND, at(10)),
                 UsageEventRecord("yt", UsageEventKind.BACKGROUND, at(10, 20)),
                 UsageEventRecord("me", UsageEventKind.FOREGROUND, at(11)),
