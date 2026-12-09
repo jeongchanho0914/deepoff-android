@@ -2,6 +2,7 @@
 .kotlin/
 build/
 app/build/
+firestore-tests/node_modules/
 local.properties
 .idea/
 .cxx/

@@ -147,7 +147,6 @@ class MainActivity : ComponentActivity() {
             val authError by viewModel.authError.collectAsState()
             val authInfoMessage by viewModel.authInfoMessage.collectAsState()
             val emailVerificationSent by viewModel.emailVerificationSent.collectAsState()
-            val emailOtpVerified by viewModel.emailOtpVerified.collectAsState()
             val myFriendCode by viewModel.myFriendCode.collectAsState()
             val myUsername by viewModel.myUsername.collectAsState()
             val leaderboardEntries by viewModel.leaderboardEntries.collectAsState()
@@ -221,15 +220,13 @@ class MainActivity : ComponentActivity() {
                                 errorMessage = authError,
                                 infoMessage = authInfoMessage,
                                 emailVerificationSent = emailVerificationSent,
-                                emailOtpVerified = emailOtpVerified,
                                 initialLoginId = viewModel.savedLoginId,
                                 initialKeepLoggedIn = viewModel.initialKeepLoggedIn,
                                 onGoogleSignIn = { keep -> viewModel.signInWithGoogle(this@MainActivity, keep) },
-                                onSignIn = { id, pw, keep -> viewModel.signInWithIdOrEmail(id, pw, keep) },
-                                onRequestEmailOtp = { id, email -> viewModel.requestEmailOtpCode(id, email) },
-                                onVerifyEmailOtp = { email, code -> viewModel.verifyEmailOtpCode(email, code) },
-                                onCompleteSignUp = { id, email, pw, keep -> viewModel.completeVerifiedSignUp(id, email, pw, keep) },
-                                onResetOtpState = { viewModel.resetEmailOtpState() },
+                                onSignIn = { email, pw, keep -> viewModel.signInWithEmail(email, pw, keep) },
+                                onRequestEmailVerification = { id, email, pw, keep -> viewModel.requestEmailVerificationSignUp(id, email, pw, keep) },
+                                onResendEmailVerification = { viewModel.resendEmailVerification() },
+                                onConfirmEmailVerification = { keep -> viewModel.confirmEmailVerificationAndFinish(keep) },
                                 onPasswordReset = { idOrEmail -> viewModel.sendPasswordReset(idOrEmail) },
                                 onClearError = { viewModel.clearAuthError() },
                             )

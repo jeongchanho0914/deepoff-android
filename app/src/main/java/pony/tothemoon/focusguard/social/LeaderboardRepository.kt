@@ -242,38 +242,28 @@ class LeaderboardRepository @Inject constructor(
 
     fun getCachedFriendCode(uid: String, nickname: String = ""): String {
         val saved = localPrefs.getString("friend_code_$uid", null)?.trim()
-        return if (!saved.isNullOrBlank() && saved.length in 4..16 && !saved.startsWith("DO-")) {
-            saved
-        } else {
-            sanitizeFriendId(nickname, uid)
-        }
+        if (!saved.isNullOrBlank() && FriendCodeGenerator.isValid(saved)) return saved
+        return generateFriendCode(uid, nickname).also { saveCachedFriendCode(uid, it) }
     }
 
     private fun saveCachedFriendCode(uid: String, code: String) {
         localPrefs.edit().putString("friend_code_$uid", code).apply()
     }
 
-    /**
-     * 사용자의 실제 회원가입 아이디(nickname/loginId)를 기반으로 친구 ID를 정규화합니다.
-     * 영문/숫자/`_`/`-` 4~16자, 비어있거나 너무 짧으면 UID 앞자리로 보완합니다.
-     */
-    fun sanitizeFriendId(nickname: String, uid: String): String {
-        val cleaned = nickname
-            .trim()
-            .uppercase(Locale.US)
-            .filter { (it in 'A'..'Z') || (it in '0'..'9') || it == '_' || it == '-' }
-            .take(16)
-        if (cleaned.length >= 4) return cleaned
-        val uidFallback = uid
-            .trim()
-            .uppercase(Locale.US)
-            .filter { (it in 'A'..'Z') || (it in '0'..'9') }
-        val combined = (cleaned + uidFallback).take(8)
-        return if (combined.length >= 4) combined else combined.padEnd(4, '0')
-    }
+    fun sanitizeFriendId(nickname: String, uid: String): String = generateFriendCode(uid, nickname)
 
-    fun generateFriendCode(uid: String, nickname: String = ""): String =
-        sanitizeFriendId(nickname, uid)
+    fun generateFriendCode(uid: String, nickname: String = ""): String = FriendCodeGenerator.generate()
+
+    private fun isValidLoginId(username: String): Boolean =
+        username.length in 4..16 && username.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
+
+    private fun normalizeLoginId(raw: String): String = raw.trim().lowercase(Locale.US).replace(" ", "")
+
+    private fun currentEmailLoginUsername(): String? = runCatching {
+        FirebaseAuth.getInstance().currentUser
+            ?.takeIf { user -> user.providerData.any { it.providerId == "password" } }
+            ?.displayName
+    }.getOrNull()
 
     fun normalizeFriendCode(rawCode: String): String =
         rawCode
@@ -281,7 +271,11 @@ class LeaderboardRepository @Inject constructor(
             .uppercase(Locale.US)
             .replace(" ", "")
 
-    suspend fun ensureUserProfile(uid: String, nickname: String): Result<String> {
+    suspend fun ensureUserProfile(
+        uid: String,
+        nickname: String,
+        desiredUsername: String? = currentEmailLoginUsername(),
+    ): Result<String> {
         val db = firestore
             ?: return Result.failure(IllegalStateException("Firestore가 초기화되지 않았습니다."))
         val cleanUid = uid.trim()
@@ -293,58 +287,35 @@ class LeaderboardRepository @Inject constructor(
         return runCatching {
             val userRef = db.collection(COLLECTION_USERS).document(cleanUid)
             val existing = userRef.get().await()
-
-            val oldRawCode = existing.getString("friendCode")?.trim()
-            val existingCode = oldRawCode?.takeIf { it.length in 4..16 && !it.startsWith("DO-") }
-            val resolvedCode = existingCode ?: getCachedFriendCode(cleanUid, safeNickname)
+            val oldCode = existing.getString("friendCode")?.trim().orEmpty()
+            val resolvedCode = oldCode.takeIf(FriendCodeGenerator::isValid) ?: getCachedFriendCode(cleanUid, safeNickname)
             saveCachedFriendCode(cleanUid, resolvedCode)
 
             val todayKey = currentTodayDateKey()
             val weekKey = currentWeekKey()
             val storedTodayDate = existing.getString("todayDate")
             val storedWeekKey = existing.getString("weekKey")
-
             val todayMinutes = if (storedTodayDate == todayKey) {
                 (existing.getLong("todayFocusMinutes")?.toInt() ?: 0).coerceIn(0, MAX_TODAY_MINUTES)
-            } else {
-                0
-            }
+            } else 0
             val weekMinutes = if (storedWeekKey == weekKey) {
                 (existing.getLong("weekFocusMinutes")?.toInt() ?: 0).coerceIn(0, MAX_WEEK_MINUTES)
-            } else {
-                0
-            }
+            } else 0
             val streakDays = (existing.getLong("streakDays")?.toInt() ?: 0).coerceIn(0, MAX_STREAK_DAYS)
             val isFocusingNow = existing.getBoolean("isFocusingNow") ?: false
-            val focusStartEpochMs = (existing.getLong("focusStartEpochMs") ?: 0L)
-                .coerceIn(0L, MAX_EPOCH_MS)
+            val focusStartEpochMs = existing.getLong("focusStartEpochMs")?.coerceIn(0L, MAX_EPOCH_MS) ?: 0L
             val todayUsageMinutes = if (storedTodayDate == todayKey) {
                 (existing.getLong("todayUsageMinutes")?.toInt() ?: 0).coerceIn(0, MAX_TODAY_MINUTES)
-            } else {
-                0
-            }
-            val activityStatus = if (isFocusingNow) {
-                ActivityStatus.FOCUSING
-            } else {
-                ActivityStatus.normalize(existing.getString("activityStatus"))
-            }
-            val currentAppName = if (isFocusingNow) {
-                ""
-            } else {
-                sanitizeCurrentAppName(existing.getString("currentAppName"))
-            }
+            } else 0
+            val activityStatus = if (isFocusingNow) ActivityStatus.FOCUSING else ActivityStatus.normalize(existing.getString("activityStatus"))
             val dailyUsageMinutes = parseDailyMinutesList(existing, "dailyUsageMinutes")
             val dailyFocusMinutes = parseDailyMinutesList(existing, "dailyFocusMinutes")
-            val topApps = if (storedTodayDate == todayKey) {
-                parseTopAppsList(existing)
-            } else {
-                emptyList()
-            }
-
             val existingUsername = existing.getString("username")?.trim().orEmpty()
-            val resolvedUsername = existingUsername.ifBlank { resolvedCode.lowercase(Locale.US) }
+            val requestedUsername = normalizeLoginId(desiredUsername.orEmpty()).takeIf(::isValidLoginId)
+            val resolvedUsername = existingUsername.takeIf(::isValidLoginId) ?: requestedUsername
+            val photoBase64 = existing.getString("photoBase64")
 
-            val userData = buildUserProfileMap(
+            val profileData = buildUserProfileMap(
                 uid = cleanUid,
                 nickname = safeNickname,
                 friendCode = resolvedCode,
@@ -356,24 +327,37 @@ class LeaderboardRepository @Inject constructor(
                 streakDays = streakDays,
                 isFocusingNow = isFocusingNow,
                 focusStartEpochMs = focusStartEpochMs,
-                currentAppName = currentAppName,
                 dailyUsageMinutes = dailyUsageMinutes,
                 dailyFocusMinutes = dailyFocusMinutes,
-                topApps = topApps,
                 activityStatus = activityStatus,
                 username = resolvedUsername,
+                photoBase64 = photoBase64,
             )
-            userRef.set(userData, SetOptions.merge()).await()
+            val publicProfileData = buildPublicProfileMap(cleanUid, safeNickname, resolvedCode, photoBase64)
+            val codeRef = db.collection(COLLECTION_FRIEND_CODES).document(resolvedCode)
+            val usernameRef = resolvedUsername?.let { db.collection(COLLECTION_USERNAMES).document(it) }
 
-            val codeData = mapOf(
-                "uid" to cleanUid,
-                "nickname" to safeNickname,
-                "updatedAt" to FieldValue.serverTimestamp(),
+            val batch = db.batch()
+            batch.set(userRef, withLegacyAppNameDeletes(profileData), SetOptions.merge())
+            batch.set(db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid), publicProfileData, SetOptions.merge())
+            batch.set(
+                codeRef,
+                mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge(),
             )
-            db.collection(COLLECTION_FRIEND_CODES).document(resolvedCode).set(codeData).await()
-            if (!oldRawCode.isNullOrBlank() && oldRawCode != resolvedCode && oldRawCode.startsWith("DO-")) {
-                runCatching { db.collection(COLLECTION_FRIEND_CODES).document(oldRawCode).delete().await() }
+            if (usernameRef != null) {
+                batch.set(
+                    usernameRef,
+                    mapOf("uid" to cleanUid, "updatedAt" to FieldValue.serverTimestamp()),
+                )
             }
+            if (existingUsername.isNotBlank() && existingUsername != resolvedUsername) {
+                batch.delete(db.collection(COLLECTION_USERNAMES).document(existingUsername))
+            }
+            if (oldCode.isNotBlank() && oldCode != resolvedCode && !FriendCodeGenerator.isValid(oldCode)) {
+                batch.delete(db.collection(COLLECTION_FRIEND_CODES).document(oldCode))
+            }
+            batch.commit().await()
             resolvedCode
         }
     }
@@ -400,8 +384,8 @@ class LeaderboardRepository @Inject constructor(
                 .trim()
                 .uppercase(Locale.US)
                 .replace(" ", "")
-            if (normalizedNew.length !in 4..16 || !normalizedNew.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
-                throw IllegalArgumentException("아이디(코드)는 영문/숫자/-/_ 조합 4~16자로 입력해 주세요.")
+            if (!FriendCodeGenerator.isValid(normalizedNew)) {
+                throw IllegalArgumentException("친구 코드는 모호한 문자를 뺀 영문 대문자·숫자 8자리여야 합니다.")
             }
             if (normalizedNew != oldCode) {
                 val targetCodeDoc = db.collection(COLLECTION_FRIEND_CODES).document(normalizedNew).get().await()
@@ -430,20 +414,9 @@ class LeaderboardRepository @Inject constructor(
             } else {
                 ActivityStatus.normalize(existing.getString("activityStatus"))
             }
-            val currentAppName = if (isFocusingNow) {
-                ""
-            } else {
-                sanitizeCurrentAppName(existing.getString("currentAppName"))
-            }
             val dailyUsageMinutes = parseDailyMinutesList(existing, "dailyUsageMinutes")
             val dailyFocusMinutes = parseDailyMinutesList(existing, "dailyFocusMinutes")
-            val topApps = if (existing.getString("todayDate") == todayKey) {
-                parseTopAppsList(existing)
-            } else {
-                emptyList()
-            }
-
-            val resolvedUsername = normalizedNew.lowercase(Locale.US).take(40)
+            val resolvedUsername = existing.getString("username")?.trim()?.takeIf(::isValidLoginId)
 
             val userData = buildUserProfileMap(
                 uid = cleanUid,
@@ -457,24 +430,27 @@ class LeaderboardRepository @Inject constructor(
                 streakDays = streakDays,
                 isFocusingNow = isFocusingNow,
                 focusStartEpochMs = focusStartEpochMs,
-                currentAppName = currentAppName,
                 dailyUsageMinutes = dailyUsageMinutes,
                 dailyFocusMinutes = dailyFocusMinutes,
-                topApps = topApps,
                 activityStatus = activityStatus,
                 username = resolvedUsername,
             )
-            userRef.set(userData, SetOptions.merge()).await()
-            db.collection(COLLECTION_FRIEND_CODES).document(normalizedNew).set(
-                mapOf(
-                    "uid" to cleanUid,
-                    "nickname" to safeNickname,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
+            val batch = db.batch()
+            batch.set(userRef, withLegacyAppNameDeletes(userData), SetOptions.merge())
+            batch.set(
+                db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
+                buildPublicProfileMap(cleanUid, safeNickname, normalizedNew, existing.getString("photoBase64")),
+                SetOptions.merge(),
+            )
+            batch.set(
+                db.collection(COLLECTION_FRIEND_CODES).document(normalizedNew),
+                mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge(),
+            )
             if (normalizedNew != oldCode && oldCode.isNotBlank()) {
-                runCatching { db.collection(COLLECTION_FRIEND_CODES).document(oldCode).delete().await() }
+                batch.delete(db.collection(COLLECTION_FRIEND_CODES).document(oldCode))
             }
+            batch.commit().await()
             saveCachedFriendCode(cleanUid, normalizedNew)
             normalizedNew
         }
@@ -489,10 +465,8 @@ class LeaderboardRepository @Inject constructor(
         streakDays: Int,
         isFocusingNow: Boolean,
         focusStartEpochMs: Long,
-        currentAppName: String = "",
         dailyUsageMinutes: List<Int> = emptyList(),
         dailyFocusMinutes: List<Int> = emptyList(),
-        topApps: List<String> = emptyList(),
         activityStatus: String = ActivityStatus.IDLE,
     ): Result<Unit> = syncFocusStats(
         uid = uid,
@@ -502,11 +476,9 @@ class LeaderboardRepository @Inject constructor(
         streakDays = streakDays,
         isFocusingNow = isFocusingNow,
         focusStartEpochMs = focusStartEpochMs,
-        currentAppName = currentAppName,
         todayUsageMinutes = todayUsageMinutes,
         dailyUsageMinutes = dailyUsageMinutes,
         dailyFocusMinutes = dailyFocusMinutes,
-        topApps = topApps,
         activityStatus = activityStatus,
     )
 
@@ -518,11 +490,9 @@ class LeaderboardRepository @Inject constructor(
         streakDays: Int,
         isFocusingNow: Boolean,
         focusStartEpochMs: Long,
-        currentAppName: String = "",
         todayUsageMinutes: Int = 0,
         dailyUsageMinutes: List<Int> = emptyList(),
         dailyFocusMinutes: List<Int> = emptyList(),
-        topApps: List<String> = emptyList(),
         activityStatus: String = ActivityStatus.IDLE,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val db = firestore
@@ -542,14 +512,8 @@ class LeaderboardRepository @Inject constructor(
         } else {
             0L
         }
-        val safeCurrentAppName = if (isFocusingNow) {
-            ""
-        } else {
-            sanitizeCurrentAppName(currentAppName)
-        }
         val safeDailyUsage = sanitizeDailyMinutesList(dailyUsageMinutes)
         val safeDailyFocus = sanitizeDailyMinutesList(dailyFocusMinutes)
-        val safeTopApps = sanitizeTopAppsList(topApps)
         val safeStatus = if (isFocusingNow) {
             ActivityStatus.FOCUSING
         } else {
@@ -569,23 +533,27 @@ class LeaderboardRepository @Inject constructor(
                 streakDays = clampedStreak,
                 isFocusingNow = isFocusingNow,
                 focusStartEpochMs = clampedStartEpoch,
-                currentAppName = safeCurrentAppName,
                 dailyUsageMinutes = safeDailyUsage,
                 dailyFocusMinutes = safeDailyFocus,
-                topApps = safeTopApps,
                 activityStatus = safeStatus,
             )
-            db.collection(COLLECTION_USERS).document(cleanUid).set(userData, SetOptions.merge()).await()
-            // 친구 코드 디렉터리 닉네임도 최신 상태로 유지
-            runCatching {
-                db.collection(COLLECTION_FRIEND_CODES).document(friendCode).set(
-                    mapOf(
-                        "uid" to cleanUid,
-                        "nickname" to safeNickname,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                ).await()
-            }
+            val batch = db.batch()
+            batch.set(
+                db.collection(COLLECTION_USERS).document(cleanUid),
+                withLegacyAppNameDeletes(userData),
+                SetOptions.merge(),
+            )
+            batch.set(
+                db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
+                buildPublicProfileMap(cleanUid, safeNickname, friendCode, photoBase64 = null),
+                SetOptions.merge(),
+            )
+            batch.set(
+                db.collection(COLLECTION_FRIEND_CODES).document(friendCode),
+                mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge(),
+            )
+            batch.commit().await()
             Unit
         }
     }
@@ -614,11 +582,18 @@ class LeaderboardRepository @Inject constructor(
                 "photoBase64" to photoBase64,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            if (snap.exists()) {
-                userRef.update(payload).await()
-            } else {
-                userRef.set(payload, SetOptions.merge()).await()
-            }
+            val batch = db.batch()
+            batch.set(userRef, withLegacyAppNameDeletes(payload), SetOptions.merge())
+            batch.set(
+                db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
+                mapOf(
+                    "uid" to cleanUid,
+                    "photoBase64" to photoBase64,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+                SetOptions.merge(),
+            )
+            batch.commit().await()
             Unit
         }
     }
@@ -688,7 +663,7 @@ class LeaderboardRepository @Inject constructor(
             var targetDisplayName = ""
 
             if (!directUid.isNullOrBlank()) {
-                val userSnap = db.collection(COLLECTION_USERS).document(directUid).get().await()
+                val userSnap = db.collection(COLLECTION_PUBLIC_PROFILES).document(directUid).get().await()
                 if (userSnap.exists()) {
                     targetUid = directUid
                     targetDisplayName = sanitizeNickname(userSnap.getString("nickname").orEmpty())
@@ -701,12 +676,14 @@ class LeaderboardRepository @Inject constructor(
 
                 // 1순위: usernames/{cleanId} (소문자 로그인 아이디)
                 if (cleanLower.isNotBlank()) {
-                    val usernameSnap = db.collection(COLLECTION_USERNAMES).document(cleanLower).get().await()
-                    if (usernameSnap.exists()) {
+                    val usernameSnap = runCatching {
+                        db.collection(COLLECTION_USERNAMES).document(cleanLower).get().await()
+                    }.getOrNull()
+                    if (usernameSnap?.exists() == true) {
                         targetUid = usernameSnap.getString("uid")?.trim().orEmpty()
                         if (targetUid.isNotBlank()) {
                             val userSnap = runCatching {
-                                db.collection(COLLECTION_USERS).document(targetUid).get().await()
+                                db.collection(COLLECTION_PUBLIC_PROFILES).document(targetUid).get().await()
                             }.getOrNull()
                             targetDisplayName = sanitizeNickname(
                                 userSnap?.getString("nickname")?.takeIf { it.isNotBlank() } ?: lookupCode,
@@ -717,12 +694,15 @@ class LeaderboardRepository @Inject constructor(
 
                 // 2순위(레거시 호환): friendCodes/{UPPER} -> friendCodes/{lower}
                 if (targetUid.isBlank()) {
-                    var codeSnap = db.collection(COLLECTION_FRIEND_CODES).document(normalizedUpper).get().await()
-                    if (!codeSnap.exists()) {
-                        val lowerSnap = db.collection(COLLECTION_FRIEND_CODES).document(cleanLower).get().await()
-                        if (lowerSnap.exists()) codeSnap = lowerSnap
+                    var codeSnap = runCatching {
+                        db.collection(COLLECTION_FRIEND_CODES).document(normalizedUpper).get().await()
+                    }.getOrNull()
+                    if (codeSnap?.exists() != true) {
+                        codeSnap = runCatching {
+                            db.collection(COLLECTION_FRIEND_CODES).document(cleanLower).get().await()
+                        }.getOrNull()
                     }
-                    if (codeSnap.exists()) {
+                    if (codeSnap?.exists() == true) {
                         targetUid = codeSnap.getString("uid")?.trim().orEmpty()
                         targetDisplayName = sanitizeNickname(codeSnap.getString("nickname").orEmpty())
                     }
@@ -731,7 +711,7 @@ class LeaderboardRepository @Inject constructor(
                 // 3순위: 직접 uid 폴백
                 if (targetUid.isBlank() && lookupCode.length >= 20 && !lookupCode.contains(" ")) {
                     val userSnap = runCatching {
-                        db.collection(COLLECTION_USERS).document(lookupCode).get().await()
+                        db.collection(COLLECTION_PUBLIC_PROFILES).document(lookupCode).get().await()
                     }.getOrNull()
                     if (userSnap != null && userSnap.exists()) {
                         targetUid = lookupCode
@@ -1161,38 +1141,48 @@ class LeaderboardRepository @Inject constructor(
         streakDays: Int,
         isFocusingNow: Boolean,
         focusStartEpochMs: Long,
-        currentAppName: String = "",
         dailyUsageMinutes: List<Int> = emptyList(),
         dailyFocusMinutes: List<Int> = emptyList(),
-        topApps: List<String> = emptyList(),
         activityStatus: String = ActivityStatus.IDLE,
         username: String? = null,
         photoBase64: String? = null,
+    ): Map<String, Any> = buildProfilePayload(
+        uid = uid,
+        nickname = nickname,
+        friendCode = friendCode,
+        todayDate = todayDate,
+        todayFocusMinutes = todayFocusMinutes,
+        todayUsageMinutes = todayUsageMinutes,
+        weekKey = weekKey,
+        weekFocusMinutes = weekFocusMinutes,
+        streakDays = streakDays,
+        isFocusingNow = isFocusingNow,
+        focusStartEpochMs = focusStartEpochMs,
+        dailyUsageMinutes = sanitizeDailyMinutesList(dailyUsageMinutes),
+        dailyFocusMinutes = sanitizeDailyMinutesList(dailyFocusMinutes),
+        activityStatus = ActivityStatus.normalize(activityStatus),
+        platform = PLATFORM_ANDROID,
+        updatedAt = FieldValue.serverTimestamp(),
+        username = username,
+        photoBase64 = photoBase64,
+    )
+
+    private fun withLegacyAppNameDeletes(payload: Map<String, Any>): Map<String, Any> = payload + mapOf(
+        "currentAppName" to FieldValue.delete(),
+        "topApps" to FieldValue.delete(),
+    )
+
+    private fun buildPublicProfileMap(
+        uid: String,
+        nickname: String,
+        friendCode: String,
+        photoBase64: String?,
     ): Map<String, Any> = buildMap {
         put("uid", uid)
         put("nickname", nickname)
         put("friendCode", friendCode)
-        put("todayDate", todayDate)
-        put("todayFocusMinutes", todayFocusMinutes)
-        put("todayUsageMinutes", todayUsageMinutes)
-        put("weekKey", weekKey)
-        put("weekFocusMinutes", weekFocusMinutes)
-        put("streakDays", streakDays)
-        put("isFocusingNow", isFocusingNow)
-        put("focusStartEpochMs", focusStartEpochMs)
-        put("currentAppName", sanitizeCurrentAppName(currentAppName))
-        put("dailyUsageMinutes", sanitizeDailyMinutesList(dailyUsageMinutes))
-        put("dailyFocusMinutes", sanitizeDailyMinutesList(dailyFocusMinutes))
-        put("topApps", sanitizeTopAppsList(topApps))
-        put("activityStatus", ActivityStatus.normalize(activityStatus))
-        put("platform", PLATFORM_ANDROID)
         put("updatedAt", FieldValue.serverTimestamp())
-        if (!username.isNullOrBlank()) {
-            put("username", username.trim())
-        }
-        if (photoBase64 != null) {
-            put("photoBase64", photoBase64)
-        }
+        if (photoBase64 != null) put("photoBase64", photoBase64)
     }
 
     private fun sanitizeCurrentAppName(raw: String?): String =
@@ -1200,12 +1190,6 @@ class LeaderboardRepository @Inject constructor(
 
     private fun sanitizeDailyMinutesList(raw: List<Int>): List<Int> =
         raw.takeLast(7).map { it.coerceIn(0, MAX_TODAY_MINUTES) }
-
-    private fun sanitizeTopAppsList(raw: List<String>): List<String> =
-        raw.mapNotNull { entry ->
-            val trimmed = entry.trim().take(MAX_APP_NAME_LENGTH)
-            if (trimmed.isBlank() || !trimmed.contains(":")) null else trimmed
-        }.take(MAX_TOP_APPS_COUNT)
 
     private fun parseDailyMinutesList(snap: DocumentSnapshot, field: String): List<Int> {
         val raw = snap.get(field) as? List<*> ?: return emptyList()
@@ -1240,6 +1224,7 @@ class LeaderboardRepository @Inject constructor(
         private const val SUBCOLLECTION_FRIEND_REQUESTS = "friendRequests"
         private const val COLLECTION_FRIEND_CODES = "friendCodes"
         private const val COLLECTION_USERNAMES = "usernames"
+        private const val COLLECTION_PUBLIC_PROFILES = "publicProfiles"
         private const val PLATFORM_ANDROID = "android"
         private const val MAX_TODAY_MINUTES = 1440
         private const val MAX_WEEK_MINUTES = 10080
@@ -1250,4 +1235,44 @@ class LeaderboardRepository @Inject constructor(
         private const val MAX_TOP_APPS_COUNT = 3
         private const val MAX_PROFILE_PHOTO_BASE64_LENGTH = 39_000
     }
+}
+
+internal fun buildProfilePayload(
+    uid: String,
+    nickname: String,
+    friendCode: String,
+    todayDate: String,
+    todayFocusMinutes: Int,
+    todayUsageMinutes: Int,
+    weekKey: String,
+    weekFocusMinutes: Int,
+    streakDays: Int,
+    isFocusingNow: Boolean,
+    focusStartEpochMs: Long,
+    dailyUsageMinutes: List<Int>,
+    dailyFocusMinutes: List<Int>,
+    activityStatus: String,
+    platform: String,
+    updatedAt: Any,
+    username: String? = null,
+    photoBase64: String? = null,
+): Map<String, Any> = buildMap {
+    put("uid", uid)
+    put("nickname", nickname)
+    put("friendCode", friendCode)
+    put("todayDate", todayDate)
+    put("todayFocusMinutes", todayFocusMinutes)
+    put("todayUsageMinutes", todayUsageMinutes)
+    put("weekKey", weekKey)
+    put("weekFocusMinutes", weekFocusMinutes)
+    put("streakDays", streakDays)
+    put("isFocusingNow", isFocusingNow)
+    put("focusStartEpochMs", focusStartEpochMs)
+    put("dailyUsageMinutes", dailyUsageMinutes)
+    put("dailyFocusMinutes", dailyFocusMinutes)
+    put("activityStatus", activityStatus)
+    put("platform", platform)
+    put("updatedAt", updatedAt)
+    if (!username.isNullOrBlank()) put("username", username.trim())
+    if (photoBase64 != null) put("photoBase64", photoBase64)
 }

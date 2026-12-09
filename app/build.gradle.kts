@@ -27,10 +27,6 @@ android {
         buildConfigField("String", "FEEDBACK_WEBHOOK_URL", "\"\"")
         // 설정 '이 앱 공유하기' 클릭 시 복사되는 Google Drive 다운로드 링크 (링크 보유자 전용, 비공개 저장)
         buildConfigField("String", "SHARE_DOWNLOAD_URL", "\"https://drive.google.com/file/d/1O-mhEdlRD2dmbJVO5p3sUCIRzl0El5Kr/view?usp=sharing\"")
-        // DeepOff 6자리 이메일 인증코드 발송용 Google Apps Script 웹앱 URL
-        buildConfigField("String", "EMAIL_OTP_ENDPOINT", "\"https://script.google.com/macros/s/AKfycbwS6I4eyrCYJwtZkGrIS_Q_dm14jLU3xTa0BB2TfVHGNO4Sqp9lKQkrbbjt9DIZzwIY/exec\"")
-        buildConfigField("String", "EMAIL_OTP_SECRET", "\"${System.getenv("EMAIL_OTP_SECRET") ?: ""}\"")
-
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

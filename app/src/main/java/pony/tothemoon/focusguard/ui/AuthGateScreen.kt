@@ -53,11 +53,17 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import pony.tothemoon.focusguard.auth.AuthInputValidation
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,15 +85,13 @@ fun AuthGateScreen(
     errorMessage: String?,
     infoMessage: String?,
     emailVerificationSent: Boolean,
-    emailOtpVerified: Boolean,
     initialLoginId: String,
     initialKeepLoggedIn: Boolean,
     onGoogleSignIn: (keepLoggedIn: Boolean) -> Unit,
     onSignIn: (identifier: String, password: String, keepLoggedIn: Boolean) -> Unit,
-    onRequestEmailOtp: (loginId: String, email: String) -> Unit,
-    onVerifyEmailOtp: (email: String, code: String) -> Unit,
-    onCompleteSignUp: (loginId: String, email: String, password: String, keepLoggedIn: Boolean) -> Unit,
-    onResetOtpState: () -> Unit,
+    onRequestEmailVerification: (loginId: String, email: String, password: String, keepLoggedIn: Boolean) -> Unit,
+    onResendEmailVerification: () -> Unit,
+    onConfirmEmailVerification: (keepLoggedIn: Boolean) -> Unit,
     onPasswordReset: (identifierOrEmail: String) -> Unit,
     onClearError: () -> Unit,
 ) {
@@ -98,68 +102,71 @@ fun AuthGateScreen(
     var isSignUpMode by rememberSaveable { mutableStateOf(false) }
     var loginId by rememberSaveable { mutableStateOf(initialLoginId) }
     var email by rememberSaveable { mutableStateOf("") }
-    var otpCode by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var passwordConfirm by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordConfirm by remember { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var keepLoggedIn by rememberSaveable { mutableStateOf(initialKeepLoggedIn) }
     var localValidationError by remember { mutableStateOf<String?>(null) }
+    var resendCooldownUntilMs by rememberSaveable { mutableLongStateOf(0L) }
+    var resendCooldownSeconds by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(resendCooldownUntilMs) {
+        while (true) {
+            val remaining = ((resendCooldownUntilMs - System.currentTimeMillis() + 999L) / 1_000L)
+                .coerceAtLeast(0L)
+            resendCooldownSeconds = remaining.toInt()
+            if (remaining == 0L) break
+            delay(1_000L)
+        }
+    }
+
+    LaunchedEffect(emailVerificationSent) {
+        if (emailVerificationSent && resendCooldownUntilMs == 0L) {
+            resendCooldownUntilMs = System.currentTimeMillis() + EMAIL_RESEND_COOLDOWN_MS
+        } else if (!emailVerificationSent) {
+            resendCooldownUntilMs = 0L
+        }
+    }
 
     val activeError = errorMessage?.takeIf { it.isNotBlank() } ?: localValidationError
 
     fun submitLogin() {
         focusManager.clearFocus()
-        if (loginId.trim().isBlank()) {
-            localValidationError = "아이디 또는 이메일을 입력해 주세요."
+        if (!AuthInputValidation.isValidEmail(loginId)) {
+            localValidationError = "가입 시 사용한 이메일 주소를 입력해 주세요."
             return
         }
-        if (password.length < 6) {
-            localValidationError = "비밀번호는 6자 이상 입력해 주세요."
+        if (password.isBlank()) {
+            localValidationError = "비밀번호를 입력해 주세요."
             return
         }
         localValidationError = null
         onSignIn(loginId.trim(), password, keepLoggedIn)
     }
 
-    fun submitRequestOtp() {
+    fun submitRequestEmailVerification() {
         focusManager.clearFocus()
         val idTrim = loginId.trim()
         val emailTrim = email.trim()
-        if (idTrim.length !in 4..16 || !idTrim.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
-            localValidationError = "아이디는 영문·숫자·_·- 조합 4~16자로 입력해 주세요."
+        if (idTrim.length !in 4..16 || !idTrim.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }) {
+            localValidationError = "사용자 이름은 영문 소문자·숫자·_·- 조합 4~16자로 입력해 주세요."
             return
         }
-        if (emailTrim.isBlank() || !emailTrim.contains("@")) {
+        if (!AuthInputValidation.isValidEmail(emailTrim)) {
             localValidationError = "올바른 이메일 주소를 입력해 주세요."
             return
         }
-        localValidationError = null
-        otpCode = ""
-        onRequestEmailOtp(idTrim, emailTrim)
-    }
-
-    fun submitCompleteSignUp() {
-        focusManager.clearFocus()
-        val idTrim = loginId.trim()
-        val emailTrim = email.trim()
-        if (idTrim.length !in 4..16 || !idTrim.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
-            localValidationError = "아이디는 영문·숫자·_·- 조합 4~16자로 입력해 주세요."
-            return
-        }
-        if (password.length < 6) {
-            localValidationError = "비밀번호는 6자 이상 입력해 주세요."
+        if (!AuthInputValidation.isValidNewPassword(password)) {
+            localValidationError = "비밀번호는 8자 이상 입력해 주세요."
             return
         }
         if (password != passwordConfirm) {
             localValidationError = "비밀번호 확인이 일치하지 않습니다."
             return
         }
-        if (!emailOtpVerified) {
-            localValidationError = "먼저 이메일 인증번호 6자리 확인을 완료해 주세요."
-            return
-        }
         localValidationError = null
-        onCompleteSignUp(idTrim, emailTrim, password, keepLoggedIn)
+        resendCooldownUntilMs = System.currentTimeMillis() + EMAIL_RESEND_COOLDOWN_MS
+        onRequestEmailVerification(idTrim, emailTrim, password, keepLoggedIn)
     }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -317,29 +324,37 @@ fun AuthGateScreen(
                     onSelect = { idx ->
                         if (!isLoading) {
                             isSignUpMode = (idx == 1)
+                            loginId = if (idx == 1) "" else initialLoginId
+                            email = ""
+                            password = ""
+                            passwordConfirm = ""
                             localValidationError = null
                             onClearError()
                         }
                     },
                 )
 
-                // 아이디 (로그인 시 아이디 또는 이메일)
+                // 로그인은 이메일, 가입 시에는 고유한 공개 사용자 이름을 받습니다.
                 OutlinedTextField(
                     value = loginId,
                     onValueChange = {
-                        loginId = it.take(if (isSignUpMode) 16 else 64)
+                        loginId = if (isSignUpMode) {
+                            it.lowercase(Locale.US).filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' || c == '-' }.take(16)
+                        } else {
+                            it.take(254)
+                        }
                         localValidationError = null
                         onClearError()
                     },
-                    enabled = !isLoading,
+                    enabled = !isLoading && !emailVerificationSent,
                     singleLine = true,
                     placeholder = {
-                        Text(if (isSignUpMode) "아이디 (영문·숫자·_ 4~16자)" else "아이디 또는 이메일")
+                        Text(if (isSignUpMode) "사용자 이름 (영문·숫자·_·- 4~16자)" else "이메일 주소")
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = textFieldColors,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
+                        keyboardType = if (isSignUpMode) KeyboardType.Ascii else KeyboardType.Email,
                         imeAction = ImeAction.Next,
                     ),
                     keyboardActions = KeyboardActions(
@@ -356,9 +371,9 @@ fun AuthGateScreen(
                         localValidationError = null
                         onClearError()
                     },
-                    enabled = !isLoading,
+                    enabled = !isLoading && !emailVerificationSent,
                     singleLine = true,
-                    placeholder = { Text("비밀번호 (6자 이상)") },
+                    placeholder = { Text(if (isSignUpMode) "비밀번호 (8자 이상)" else "비밀번호") },
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -382,7 +397,7 @@ fun AuthGateScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // 회원가입 추가 필드 — 자연스럽게 아래로 펼쳐지는 expandVertically + fadeIn
+                // 회원가입 입력과 Firebase 이메일 인증 링크 확인
                 AnimatedVisibility(
                     visible = isSignUpMode,
                     enter = expandVertically(
@@ -406,7 +421,7 @@ fun AuthGateScreen(
                                 localValidationError = null
                                 onClearError()
                             },
-                            enabled = !isLoading,
+                            enabled = !isLoading && !emailVerificationSent,
                             singleLine = true,
                             placeholder = { Text("비밀번호 확인") },
                             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -422,125 +437,60 @@ fun AuthGateScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = email,
-                                onValueChange = {
-                                    email = it
-                                    localValidationError = null
-                                    onClearError()
-                                    onResetOtpState()
-                                },
-                                enabled = !isLoading,
-                                singleLine = true,
-                                placeholder = {
-                                    Text(
-                                        text = "이메일 주소",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = textFieldColors,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Email,
-                                    imeAction = ImeAction.Done,
-                                ),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Button(
-                                onClick = { submitRequestOtp() },
-                                enabled = !isLoading,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.surfaceElevated,
-                                    contentColor = palette.accent,
-                                ),
-                                modifier = Modifier.fillMaxHeight(),
-                            ) {
-                                Text(
-                                    text = if (emailVerificationSent) "재전송" else "인증 요청",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = {
+                                email = it
+                                localValidationError = null
+                                onClearError()
+                            },
+                            enabled = !isLoading && !emailVerificationSent,
+                            singleLine = true,
+                            placeholder = { Text("이메일 주소") },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = textFieldColors,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Done,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
 
-                        // 6자리 인증번호 입력칸 + 확인 버튼 (인증 요청 시 자연스럽게 펼쳐짐)
-                        AnimatedVisibility(
-                            visible = emailVerificationSent,
-                            enter = expandVertically(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            ) + fadeIn(tween(180)),
-                            exit = shrinkVertically() + fadeOut(tween(140)),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                AnimatedVisibility(
+                    visible = emailVerificationSent,
+                    enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy)) + fadeIn(tween(180)),
+                    exit = shrinkVertically() + fadeOut(tween(140)),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "인증 메일을 확인해 주세요. 링크를 누른 뒤 인증 확인을 눌러 주세요.",
+                            color = palette.textSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    resendCooldownUntilMs = System.currentTimeMillis() + EMAIL_RESEND_COOLDOWN_MS
+                                    onResendEmailVerification()
+                                },
+                                enabled = !isLoading && resendCooldownSeconds == 0,
+                                modifier = Modifier.weight(1f),
                             ) {
-                                OutlinedTextField(
-                                    value = otpCode,
-                                    onValueChange = { input ->
-                                        otpCode = input.filter { it.isDigit() }.take(6)
-                                        localValidationError = null
-                                        onClearError()
-                                    },
-                                    enabled = !isLoading && !emailOtpVerified,
-                                    singleLine = true,
-                                    placeholder = {
-                                        Text(
-                                            text = "인증번호 6자리",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = textFieldColors,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Done,
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Button(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onVerifyEmailOtp(email.trim(), otpCode.trim())
-                                    },
-                                    enabled = !isLoading && !emailOtpVerified && otpCode.length == 6,
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (emailOtpVerified) palette.accentSoft else palette.accent,
-                                        contentColor = if (emailOtpVerified) palette.accent else palette.onAccent,
-                                        disabledContainerColor = palette.surfaceElevated,
-                                        disabledContentColor = if (emailOtpVerified) palette.accent else palette.textTertiary,
-                                    ),
-                                    modifier = Modifier.fillMaxHeight(),
-                                ) {
-                                    Text(
-                                        text = if (emailOtpVerified) "인증됨" else "확인",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
+                                Text(if (resendCooldownSeconds > 0) "${resendCooldownSeconds}초 후 재전송" else "인증 메일 재전송")
+                            }
+                            Button(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onConfirmEmailVerification(keepLoggedIn)
+                                },
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("인증 확인")
                             }
                         }
                     }
@@ -609,9 +559,9 @@ fun AuthGateScreen(
                 // Primary CTA
                 Button(
                     onClick = {
-                        if (isSignUpMode) submitCompleteSignUp() else submitLogin()
+                        if (isSignUpMode) submitRequestEmailVerification() else submitLogin()
                     },
-                    enabled = !isLoading && (!isSignUpMode || emailOtpVerified),
+                    enabled = !isLoading && (!isSignUpMode || !emailVerificationSent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),
@@ -630,7 +580,7 @@ fun AuthGateScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     } else {
-                        val ctaText = if (!isSignUpMode) "로그인" else "회원가입"
+                        val ctaText = if (!isSignUpMode) "로그인" else "인증 메일 보내기"
                         AnimatedContent(
                             targetState = ctaText,
                             transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
@@ -719,3 +669,5 @@ fun AuthGateScreen(
         }
     }
 }
+
+private const val EMAIL_RESEND_COOLDOWN_MS = 60_000L

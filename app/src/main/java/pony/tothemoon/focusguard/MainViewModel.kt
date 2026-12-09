@@ -374,7 +374,7 @@ class MainViewModel @Inject constructor(
                         .takeIf { it.isNotBlank() && !it.contains("@") }
                         .orEmpty()
                     _myUsername.value = safeDisplayName
-                    _myFriendCode.value = leaderboardRepository.sanitizeFriendId(user.displayName, user.uid)
+                    _myFriendCode.value = leaderboardRepository.getCachedFriendCode(user.uid, user.displayName)
                     withContext(Dispatchers.IO) {
                         leaderboardRepository.ensureUserProfile(user.uid, user.displayName)
                             .onSuccess { code -> _myFriendCode.value = code }
@@ -418,11 +418,6 @@ class MainViewModel @Inject constructor(
         }
         withContext(Dispatchers.IO) {
             val fgPkg = if (active != null) null else resolveCurrentForegroundPackage()
-            val currentAppName = if (active != null || fgPkg.isNullOrBlank()) {
-                ""
-            } else {
-                resolveAppLabel(fgPkg)
-            }
             val activityStatus = ActivityStatus.categorizePackage(
                 pkg = fgPkg,
                 isFocusing = active != null,
@@ -439,18 +434,6 @@ class MainViewModel @Inject constructor(
                 dailyUsage7d.lastOrNull() ?: snapshot.todayScreenTimeMinutes
             }
 
-            val topApps = if (snapshot.topUsedAppsToday.isNotEmpty()) {
-                snapshot.topUsedAppsToday
-                    .filter { it.second > 0 && it.first.name.isNotBlank() }
-                    .take(3)
-                    .map { (app, mins) ->
-                        val cleanName = app.name.replace(":", " ").trim().take(48)
-                        "$cleanName:${mins.coerceIn(1, 1440)}"
-                    }
-            } else {
-                computeTopAppsTodayFallback()
-            }
-
             leaderboardRepository.syncMyStats(
                 uid = user.uid,
                 nickname = user.displayName,
@@ -460,10 +443,8 @@ class MainViewModel @Inject constructor(
                 streakDays = snapshot.streakDays,
                 isFocusingNow = active != null,
                 focusStartEpochMs = active?.startWallTimeMs ?: 0L,
-                currentAppName = currentAppName,
                 dailyUsageMinutes = dailyUsage7d,
                 dailyFocusMinutes = dailyFocus7d,
-                topApps = topApps,
                 activityStatus = activityStatus,
             )
         }
@@ -518,33 +499,11 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    private fun computeTopAppsTodayFallback(): List<String> {
-        val raw = AppUsageCalculator.getTodayUsageMsMap(context)
-        val launcherPkgs = installedAppsFlow.value.map { it.packageName }.toSet()
-        return raw.entries
-            .asSequence()
-            .filter { (pkg, ms) ->
-                val mins = (ms / 60_000L).toInt()
-                mins > 0 && pkg != context.packageName && (launcherPkgs.isEmpty() || pkg in launcherPkgs)
-            }
-            .sortedByDescending { it.value }
-            .mapNotNull { (pkg, ms) ->
-                val mins = (ms / 60_000L).toInt().coerceIn(1, 1440)
-                val label = resolveAppLabel(pkg).replace(":", " ").trim().take(48)
-                if (label.isBlank()) null else "$label:$mins"
-            }
-            .take(3)
-            .toList()
-    }
-
     private val _authInfoMessage = MutableStateFlow<String?>(null)
     val authInfoMessage: StateFlow<String?> = _authInfoMessage.asStateFlow()
 
-    private val _emailVerificationSent = MutableStateFlow(false)
+    private val _emailVerificationSent = MutableStateFlow(authRepository.hasUnverifiedEmailUser())
     val emailVerificationSent: StateFlow<Boolean> = _emailVerificationSent.asStateFlow()
-
-    private val _emailOtpVerified = MutableStateFlow(false)
-    val emailOtpVerified: StateFlow<Boolean> = _emailOtpVerified.asStateFlow()
 
     val savedLoginId: String
         get() = authRepository.getSavedLoginId()
@@ -560,6 +519,7 @@ class MainViewModel @Inject constructor(
             _authError.value = null
             _authInfoMessage.value = null
             authRepository.signInWithGoogle(activityContext, keepLoggedIn = keepLoggedIn)
+                .onSuccess { _emailVerificationSent.value = false }
                 .onFailure { err ->
                     _authError.value = err.message ?: "Google 로그인에 실패했습니다."
                 }
@@ -567,118 +527,76 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun signInWithIdOrEmail(identifier: String, password: String, keepLoggedIn: Boolean) {
+    fun signInWithEmail(emailAddress: String, password: String, keepLoggedIn: Boolean) {
         if (_authLoading.value) return
         viewModelScope.launch {
             _authLoading.value = true
             _authError.value = null
             _authInfoMessage.value = null
-            authRepository.signInWithIdOrEmail(identifier, password, keepLoggedIn)
+            authRepository.signInWithEmail(emailAddress, password, keepLoggedIn)
+                .onSuccess { _emailVerificationSent.value = false }
                 .onFailure { err ->
-                    _authError.value = err.message ?: "로그인에 실패했습니다."
+                    if (authRepository.hasUnverifiedEmailUser()) {
+                        _emailVerificationSent.value = true
+                        _authInfoMessage.value = "인증 메일을 확인해 주세요. 링크를 누른 뒤 인증 확인을 눌러 주세요."
+                    } else {
+                        _authError.value = err.message ?: "로그인에 실패했습니다."
+                    }
                 }
             _authLoading.value = false
         }
     }
 
-    fun requestEmailOtpCode(loginId: String, email: String) {
+    fun requestEmailVerificationSignUp(loginId: String, email: String, password: String, keepLoggedIn: Boolean) {
         if (_authLoading.value) return
         viewModelScope.launch {
             _authLoading.value = true
             _authError.value = null
             _authInfoMessage.value = null
-            _emailOtpVerified.value = false
-            val res = withContext(Dispatchers.IO) {
-                authRepository.requestEmailOtpCode(loginId, email)
-            }
-            res.onSuccess { msg ->
-                _emailVerificationSent.value = true
-                _authInfoMessage.value = msg
-            }.onFailure { err ->
-                _authError.value = err.message ?: "인증번호 발송에 실패했습니다."
-            }
-            _authLoading.value = false
-        }
-    }
-
-    fun verifyEmailOtpCode(email: String, code: String) {
-        _authError.value = null
-        authRepository.verifyEmailOtpCode(email, code)
-            .onSuccess { msg ->
-                _emailOtpVerified.value = true
-                _authInfoMessage.value = msg
-            }
-            .onFailure { err ->
-                _emailOtpVerified.value = false
-                _authError.value = err.message ?: "인증번호가 일치하지 않습니다."
-            }
-    }
-
-    fun completeVerifiedSignUp(loginId: String, email: String, password: String, keepLoggedIn: Boolean) {
-        if (_authLoading.value) return
-        viewModelScope.launch {
-            _authLoading.value = true
-            _authError.value = null
-            authRepository.completeVerifiedSignUp(loginId, email, password, keepLoggedIn)
-                .onSuccess {
-                    _emailVerificationSent.value = false
-                    _emailOtpVerified.value = false
-                    _authInfoMessage.value = null
-                }
-                .onFailure { err ->
-                    _authError.value = err.message ?: "회원가입에 실패했습니다."
-                }
-            _authLoading.value = false
-        }
-    }
-
-    fun resetEmailOtpState() {
-        _emailVerificationSent.value = false
-        _emailOtpVerified.value = false
-    }
-
-    fun requestEmailVerificationSignUp(loginId: String, email: String, password: String) {
-        if (_authLoading.value) return
-        viewModelScope.launch {
-            _authLoading.value = true
-            _authError.value = null
-            _authInfoMessage.value = null
-            authRepository.requestEmailVerificationSignUp(loginId, email, password)
+            authRepository.requestEmailVerificationSignUp(loginId, email, password, keepLoggedIn)
                 .onSuccess { msg ->
                     _emailVerificationSent.value = true
                     _authInfoMessage.value = msg
                 }
-                .onFailure { err ->
-                    _authError.value = err.message ?: "인증 요청에 실패했습니다."
-                }
+                .onFailure { err -> _authError.value = err.message ?: "인증 메일 발송에 실패했습니다." }
             _authLoading.value = false
         }
     }
 
-    fun confirmEmailVerificationAndFinish(loginId: String, keepLoggedIn: Boolean) {
+    fun resendEmailVerification() {
         if (_authLoading.value) return
         viewModelScope.launch {
             _authLoading.value = true
             _authError.value = null
-            authRepository.confirmEmailVerificationAndFinish(loginId, keepLoggedIn)
-                .onSuccess {
-                    _emailVerificationSent.value = false
-                    _authInfoMessage.value = null
-                }
-                .onFailure { err ->
-                    _authError.value = err.message ?: "이메일 인증 확인에 실패했습니다."
-                }
+            authRepository.resendEmailVerification()
+                .onSuccess { msg -> _authInfoMessage.value = msg }
+                .onFailure { err -> _authError.value = err.message ?: "인증 메일 재전송에 실패했습니다." }
             _authLoading.value = false
         }
     }
 
-    fun sendPasswordReset(identifierOrEmail: String) {
+    fun confirmEmailVerificationAndFinish(keepLoggedIn: Boolean) {
+        if (_authLoading.value) return
+        viewModelScope.launch {
+            _authLoading.value = true
+            _authError.value = null
+            authRepository.confirmEmailVerificationAndFinish(keepLoggedIn)
+                .onSuccess {
+                    _emailVerificationSent.value = false
+                    _authInfoMessage.value = null
+                }
+                .onFailure { err -> _authError.value = err.message ?: "이메일 인증 확인에 실패했습니다." }
+            _authLoading.value = false
+        }
+    }
+
+    fun sendPasswordReset(emailAddress: String) {
         if (_authLoading.value) return
         viewModelScope.launch {
             _authLoading.value = true
             _authError.value = null
             _authInfoMessage.value = null
-            authRepository.sendPasswordReset(identifierOrEmail)
+            authRepository.sendPasswordReset(emailAddress)
                 .onSuccess { msg -> _authInfoMessage.value = msg }
                 .onFailure { err -> _authError.value = err.message ?: "비밀번호 재설정 메일 발송에 실패했습니다." }
             _authLoading.value = false

@@ -18,8 +18,6 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,12 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import pony.tothemoon.focusguard.BuildConfig
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.SecureRandom
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,27 +48,14 @@ class AuthRepository @Inject constructor(
         FirebaseAuth.getInstance().apply { setLanguageCode("ko") }
     }.getOrNull()
 
-    private val firestore: FirebaseFirestore? = runCatching {
-        FirebaseFirestore.getInstance()
-    }.getOrNull()
-
-    private var pendingVerificationActive: Boolean = false
-    private var pendingOtpEmail: String = ""
-    private var pendingOtpCode: String = ""
-    private var pendingOtpExpiresAtMs: Long = 0L
-    private var pendingOtpAttempts: Int = 0
-    private var verifiedOtpEmail: String = ""
+    private var emailVerificationCooldownUntilMs: Long = prefs.getLong(KEY_EMAIL_VERIFICATION_COOLDOWN_UNTIL, 0L)
 
     private val _currentUserFlow = MutableStateFlow<AuthUser?>(null)
     val currentUserFlow: StateFlow<AuthUser?> = _currentUserFlow.asStateFlow()
 
     private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
         val user = auth.currentUser
-        if (user != null && pendingVerificationActive && !user.isEmailVerified) {
-            _currentUserFlow.value = null
-        } else {
-            _currentUserFlow.value = user?.toAuthUser()
-        }
+        _currentUserFlow.value = user?.takeIf { it.isEmailVerified }?.toAuthUser()
     }
 
     init {
@@ -86,7 +65,7 @@ class AuthRepository @Inject constructor(
             runCatching { firebaseAuth?.signOut() }
             _currentUserFlow.value = null
         } else {
-            _currentUserFlow.value = existing?.toAuthUser()
+            _currentUserFlow.value = existing?.takeIf { it.isEmailVerified }?.toAuthUser()
         }
         firebaseAuth?.addAuthStateListener(authStateListener)
     }
@@ -101,384 +80,135 @@ class AuthRepository @Inject constructor(
         prefs.edit().putBoolean(KEY_KEEP_LOGGED_IN, enabled).apply()
     }
 
-    fun getSavedLoginId(): String = prefs.getString(KEY_SAVED_LOGIN_ID, "").orEmpty()
-
-    private fun saveIdEmailMappingLocally(loginId: String, email: String) {
-        val norm = normalizeLoginId(loginId)
-        if (norm.isNotBlank() && email.contains("@")) {
-            prefs.edit()
-                .putString("id_email_$norm", email.trim().lowercase(Locale.US))
-                .putString(KEY_SAVED_LOGIN_ID, norm)
-                .apply()
-        }
+    fun getSavedLoginId(): String {
+        val saved = prefs.getString(KEY_SAVED_LOGIN_ID, "").orEmpty()
+        if (saved.contains("@")) return saved
+        return prefs.getString("id_email_${saved.trim().lowercase(Locale.US)}", null)
+            ?.takeIf(AuthInputValidation::isValidEmail)
+            ?: saved
     }
 
-    private suspend fun resolveEmailForIdentifier(rawIdentifier: String): String = withContext(Dispatchers.IO) {
-        val trimmed = rawIdentifier.trim()
-        if (trimmed.contains("@")) return@withContext trimmed
-        val norm = normalizeLoginId(trimmed)
-        if (norm.isBlank()) throw IllegalArgumentException("아이디 또는 이메일을 입력해 주세요.")
-
-        // 1. Firestore usernames/{loginId} 조회
-        val remoteEmail = runCatching {
-            firestore?.collection("usernames")?.document(norm)?.get()?.await()?.getString("email")
-        }.getOrNull()?.trim()
-        if (!remoteEmail.isNullOrBlank() && remoteEmail.contains("@")) {
-            saveIdEmailMappingLocally(norm, remoteEmail)
-            return@withContext remoteEmail
-        }
-
-        // 2. 로컬 캐시 조회
-        val localEmail = prefs.getString("id_email_$norm", null)?.trim()
-        if (!localEmail.isNullOrBlank() && localEmail.contains("@")) {
-            return@withContext localEmail
-        }
-
-        throw IllegalArgumentException("등록되지 않은 아이디입니다. 가입 시 사용한 아이디 또는 이메일을 확인해 주세요.")
-    }
-
-    /**
-     * Firestore 트랜잭션으로 아이디 중복 여부를 원자적으로 검증하고 예약합니다.
-     */
-    private suspend fun reserveUsernameAtomically(
-        normId: String,
-        uid: String,
-        email: String,
-    ) = withContext(Dispatchers.IO) {
-        val db = firestore ?: return@withContext
-        val docRef = db.collection("usernames").document(normId)
-        db.runTransaction { tx ->
-            val snap = tx.get(docRef)
-            if (snap.exists()) {
-                val existingUid = snap.getString("uid").orEmpty()
-                val existingEmail = snap.getString("email").orEmpty().lowercase(Locale.US)
-                if (existingUid.isNotBlank() && existingUid != uid && existingEmail != email) {
-                    throw IllegalStateException("이미 사용 중인 아이디입니다.")
-                }
-            }
-            tx.set(
-                docRef,
-                mapOf(
-                    "uid" to uid,
-                    "email" to email,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            )
-            null
-        }.await()
-    }
-
-    suspend fun signInWithIdOrEmail(
-        identifier: String,
+    suspend fun signInWithEmail(
+        emailAddress: String,
         password: String,
         keepLoggedIn: Boolean,
     ): Result<AuthUser> {
         val auth = firebaseAuth
             ?: return Result.failure(IllegalStateException("Firebase 인증이 초기화되지 않았습니다."))
-        if (identifier.trim().isBlank() || password.isBlank()) {
-            return Result.failure(IllegalArgumentException("아이디와 비밀번호를 입력해 주세요."))
+        val email = emailAddress.trim().lowercase(Locale.US)
+        if (!AuthInputValidation.isValidEmail(email) || password.isBlank()) {
+            return Result.failure(IllegalArgumentException("이메일 주소와 비밀번호를 입력해 주세요."))
         }
         return runCatching {
-            val resolvedEmail = resolveEmailForIdentifier(identifier)
-            pendingVerificationActive = false
             setKeepLoggedInEnabled(keepLoggedIn)
-            val result = auth.signInWithEmailAndPassword(resolvedEmail, password).await()
+            val result = auth.signInWithEmailAndPassword(email, password).await()
             val user = result.user ?: throw IllegalStateException("로그인 사용자 정보를 불러올 수 없습니다.")
-            if (keepLoggedIn) {
-                prefs.edit().putString(KEY_SAVED_LOGIN_ID, identifier.trim()).apply()
+            if (!user.isEmailVerified) {
+                val remainingMs = emailVerificationCooldownUntilMs - System.currentTimeMillis()
+                if (remainingMs <= 0L) {
+                    user.sendEmailVerification().await()
+                    emailVerificationCooldownUntilMs = System.currentTimeMillis() + EMAIL_VERIFICATION_COOLDOWN_MS
+                    prefs.edit().putLong(KEY_EMAIL_VERIFICATION_COOLDOWN_UNTIL, emailVerificationCooldownUntilMs).apply()
+                }
+                _currentUserFlow.value = null
+                throw IllegalStateException("이메일 인증이 필요해요. 인증 메일을 확인해 주세요.")
             }
+            if (keepLoggedIn) prefs.edit().putString(KEY_SAVED_LOGIN_ID, email).apply()
             user.toAuthUser().also { _currentUserFlow.value = it }
         }.recoverCatching { throw mapAuthException(it) }
     }
 
-    /**
-     * 6자리 커스텀 HTML 인증번호 발송 (Google Apps Script 웹앱 호출)
-     */
-    suspend fun requestEmailOtpCode(loginId: String, email: String): Result<String> = withContext(Dispatchers.IO) {
-        val normId = normalizeLoginId(loginId)
-        val trimmedEmail = email.trim().lowercase(Locale.US)
-        if (normId.length !in 4..16 || !normId.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
-            return@withContext Result.failure(IllegalArgumentException("아이디는 영문·숫자·_·- 조합 4~16자로 입력해 주세요."))
-        }
-        if (trimmedEmail.isBlank() || !trimmedEmail.contains("@")) {
-            return@withContext Result.failure(IllegalArgumentException("올바른 이메일 주소를 입력해 주세요."))
-        }
-        val endpoint = BuildConfig.EMAIL_OTP_ENDPOINT.trim()
-        if (endpoint.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("이메일 발송 웹앱 URL이 아직 설정되지 않았습니다."))
-        }
-        runCatching {
-            val existingIdDoc = runCatching {
-                firestore?.collection("usernames")?.document(normId)?.get()?.await()
-            }.getOrNull()
-            if (existingIdDoc != null && existingIdDoc.exists()) {
-                val existingEmail = existingIdDoc.getString("email").orEmpty().lowercase(Locale.US)
-                if (existingEmail.isNotBlank() && existingEmail != trimmedEmail) {
-                    throw IllegalStateException("이미 사용 중인 아이디입니다.")
-                }
-            }
-
-            val code = String.format(Locale.US, "%06d", SecureRandom().nextInt(1_000_000))
-            val payload = JSONObject().apply {
-                put("secret", BuildConfig.EMAIL_OTP_SECRET)
-                put("to", trimmedEmail)
-                put("loginId", normId)
-                put("code", code)
-            }.toString()
-
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-            var statusCode: Int
-            var responseBody = ""
-            try {
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
-                statusCode = conn.responseCode
-                if (statusCode in listOf(301, 302, 303, 307, 308)) {
-                    val redirectLoc = conn.getHeaderField("Location").orEmpty()
-                    conn.disconnect()
-                    if (redirectLoc.isNotBlank()) {
-                        val redirectUrl = URL(URL(endpoint), redirectLoc).toString()
-                        val getConn = (URL(redirectUrl).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            instanceFollowRedirects = true
-                            connectTimeout = 15_000
-                            readTimeout = 15_000
-                        }
-                        try {
-                            statusCode = getConn.responseCode
-                            responseBody = runCatching {
-                                val stream = if (statusCode in 200..299) getConn.inputStream else getConn.errorStream
-                                stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                            }.getOrDefault("")
-                        } finally {
-                            getConn.disconnect()
-                        }
-                    }
-                } else {
-                    responseBody = runCatching {
-                        val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
-                        stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                    }.getOrDefault("")
-                }
-            } finally {
-                conn.disconnect()
-            }
-
-            if (statusCode !in 200..299) {
-                throw IllegalStateException("인증 메일 발송에 실패했습니다. (HTTP $statusCode)")
-            }
-            val ok = runCatching { JSONObject(responseBody).optBoolean("ok", true) }.getOrDefault(true)
-            if (!ok) {
-                val err = runCatching { JSONObject(responseBody).optString("error") }.getOrDefault("")
-                throw IllegalStateException("인증 메일 발송 실패: ${err.ifBlank { "서버 오류" }}")
-            }
-
-            pendingOtpEmail = trimmedEmail
-            pendingOtpCode = code
-            pendingOtpExpiresAtMs = System.currentTimeMillis() + 10 * 60_000L
-            pendingOtpAttempts = 0
-            verifiedOtpEmail = ""
-            "인증번호 6자리를 $trimmedEmail 로 보냈습니다. (10분 이내 입력)"
-        }.recoverCatching { throw mapAuthException(it) }
-    }
-
-    fun verifyEmailOtpCode(email: String, inputCode: String): Result<String> {
-        val trimmedEmail = email.trim().lowercase(Locale.US)
-        val cleanCode = inputCode.trim()
-        if (pendingOtpCode.isBlank() || pendingOtpEmail != trimmedEmail) {
-            return Result.failure(IllegalStateException("먼저 해당 이메일로 [인증 요청]을 눌러주세요."))
-        }
-        if (System.currentTimeMillis() > pendingOtpExpiresAtMs) {
-            pendingOtpCode = ""
-            pendingOtpEmail = ""
-            pendingOtpExpiresAtMs = 0L
-            pendingOtpAttempts = 0
-            return Result.failure(IllegalStateException("인증번호가 만료되었습니다. [재전송]을 눌러주세요."))
-        }
-        if (cleanCode != pendingOtpCode) {
-            pendingOtpAttempts++
-            if (pendingOtpAttempts >= MAX_OTP_ATTEMPTS) {
-                pendingOtpCode = ""
-                pendingOtpEmail = ""
-                pendingOtpExpiresAtMs = 0L
-                pendingOtpAttempts = 0
-                return Result.failure(
-                    IllegalStateException("인증번호 입력 횟수(${MAX_OTP_ATTEMPTS}회)를 초과하여 코드가 무효화되었습니다. [재전송]을 눌러 새 인증번호를 받아주세요."),
-                )
-            }
-            val remaining = MAX_OTP_ATTEMPTS - pendingOtpAttempts
-            return Result.failure(IllegalArgumentException("인증번호 6자리가 일치하지 않습니다. (남은 시도 ${remaining}회)"))
-        }
-        pendingOtpAttempts = 0
-        verifiedOtpEmail = trimmedEmail
-        return Result.success("이메일 인증이 완료되었습니다. 회원가입을 진행해 주세요.")
-    }
-
-    suspend fun completeVerifiedSignUp(
-        loginId: String,
-        email: String,
-        password: String,
-        keepLoggedIn: Boolean,
-    ): Result<AuthUser> {
-        val auth = firebaseAuth
-            ?: return Result.failure(IllegalStateException("Firebase 인증이 초기화되지 않았습니다."))
-        val normId = normalizeLoginId(loginId)
-        val trimmedEmail = email.trim().lowercase(Locale.US)
-        if (verifiedOtpEmail != trimmedEmail) {
-            return Result.failure(IllegalStateException("먼저 이메일 인증번호 확인을 완료해 주세요."))
-        }
-        if (normId.length !in 4..16 || !normId.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
-            return Result.failure(IllegalArgumentException("아이디는 영문·숫자·_·- 조합 4~16자로 입력해 주세요."))
-        }
-        if (password.length < 6) {
-            return Result.failure(IllegalArgumentException("비밀번호는 6자 이상이어야 합니다."))
-        }
-        return runCatching {
-            val preCheck = withContext(Dispatchers.IO) {
-                runCatching { firestore?.collection("usernames")?.document(normId)?.get()?.await() }.getOrNull()
-            }
-            if (preCheck != null && preCheck.exists()) {
-                val existingEmail = preCheck.getString("email").orEmpty().lowercase(Locale.US)
-                if (existingEmail.isNotBlank() && existingEmail != trimmedEmail) {
-                    throw IllegalStateException("이미 사용 중인 아이디입니다.")
-                }
-            }
-            pendingVerificationActive = false
-            val created = auth.createUserWithEmailAndPassword(trimmedEmail, password).await()
-            val user = created.user ?: throw IllegalStateException("계정 생성에 실패했습니다.")
-            runCatching {
-                val profileUpdate = UserProfileChangeRequest.Builder()
-                    .setDisplayName(normId)
-                    .build()
-                user.updateProfile(profileUpdate).await()
-            }
-            saveIdEmailMappingLocally(normId, trimmedEmail)
-            runCatching {
-                reserveUsernameAtomically(normId, user.uid, trimmedEmail)
-            }
-            setKeepLoggedInEnabled(keepLoggedIn)
-            if (keepLoggedIn) {
-                prefs.edit().putString(KEY_SAVED_LOGIN_ID, normId).apply()
-            }
-            pendingOtpCode = ""
-            pendingOtpEmail = ""
-            pendingOtpAttempts = 0
-            verifiedOtpEmail = ""
-            AuthUser(
-                uid = user.uid,
-                email = trimmedEmail,
-                displayName = normId,
-                isEmailVerified = true,
-            ).also { _currentUserFlow.value = it }
-        }.recoverCatching { throw mapAuthException(it) }
-    }
-
-    /**
-     * 1단계: 아이디/비밀번호/이메일 검증 후 계정 생성 + 실제 인증 메일 발송 (인증 완료 전까지 진입 보류)
-     */
+    /** Firebase sends the verification link; no profile or username write occurs before verification. */
     suspend fun requestEmailVerificationSignUp(
         loginId: String,
         email: String,
         password: String,
+        keepLoggedIn: Boolean,
     ): Result<String> {
         val auth = firebaseAuth
             ?: return Result.failure(IllegalStateException("Firebase 인증이 초기화되지 않았습니다."))
         val normId = normalizeLoginId(loginId)
         val trimmedEmail = email.trim().lowercase(Locale.US)
-        if (normId.length !in 4..16 || !normId.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
-            return Result.failure(IllegalArgumentException("아이디는 영문·숫자·_·- 조합 4~16자로 입력해 주세요."))
+        if (normId.length !in 4..16 || !normId.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }) {
+            return Result.failure(IllegalArgumentException("사용자 이름은 영문 소문자·숫자·_·- 조합 4~16자로 입력해 주세요."))
         }
-        if (trimmedEmail.isBlank() || !trimmedEmail.contains("@")) {
+        if (!AuthInputValidation.isValidEmail(trimmedEmail)) {
             return Result.failure(IllegalArgumentException("올바른 이메일 주소를 입력해 주세요."))
         }
-        if (password.length < 6) {
-            return Result.failure(IllegalArgumentException("비밀번호는 6자 이상이어야 합니다."))
+        if (!AuthInputValidation.isValidNewPassword(password)) {
+            return Result.failure(IllegalArgumentException("비밀번호는 8자 이상이어야 합니다."))
         }
 
         return runCatching {
-            // 기존 아이디 중복 체크 (Firestore 활성 시)
-            val existingIdDoc = runCatching {
-                firestore?.collection("usernames")?.document(normId)?.get()?.await()
-            }.getOrNull()
-            if (existingIdDoc != null && existingIdDoc.exists()) {
-                val existingEmail = existingIdDoc.getString("email").orEmpty().lowercase(Locale.US)
-                if (existingEmail.isNotBlank() && existingEmail != trimmedEmail) {
-                    throw IllegalStateException("이미 사용 중인 아이디입니다.")
-                }
-            }
-
-            pendingVerificationActive = true
+            setKeepLoggedInEnabled(keepLoggedIn)
             val user = try {
                 val created = auth.createUserWithEmailAndPassword(trimmedEmail, password).await()
                 created.user ?: throw IllegalStateException("계정 생성에 실패했습니다.")
             } catch (e: FirebaseAuthUserCollisionException) {
-                // 이미 인증 대기 중이던 동일 이메일+비밀번호면 재발송 허용
                 val signed = auth.signInWithEmailAndPassword(trimmedEmail, password).await()
-                val u = signed.user ?: throw e
-                if (u.isEmailVerified) {
-                    pendingVerificationActive = false
-                    throw IllegalStateException("이미 가입이 완료된 이메일입니다. 로그인 탭에서 로그인해 주세요.")
+                val existing = signed.user ?: throw e
+                if (existing.isEmailVerified) {
+                    throw IllegalStateException("이미 가입된 이메일입니다. 로그인해 주세요.")
                 }
-                u
+                existing
             }
 
-            runCatching {
-                val profileUpdate = UserProfileChangeRequest.Builder()
-                    .setDisplayName(normId)
-                    .build()
-                user.updateProfile(profileUpdate).await()
-            }
-            saveIdEmailMappingLocally(normId, trimmedEmail)
-            runCatching {
-                reserveUsernameAtomically(normId, user.uid, trimmedEmail)
-            }
-
+            user.updateProfile(UserProfileChangeRequest.Builder().setDisplayName(normId).build()).await()
             user.sendEmailVerification().await()
-            "인증 메일을 $trimmedEmail 로 보냈습니다. 메일함에서 인증 링크를 누른 뒤 [인증 확인]을 눌러주세요."
-        }.recoverCatching {
-            if (auth.currentUser == null) pendingVerificationActive = false
-            throw mapAuthException(it)
-        }
+            emailVerificationCooldownUntilMs = System.currentTimeMillis() + EMAIL_VERIFICATION_COOLDOWN_MS
+            prefs.edit().putLong(KEY_EMAIL_VERIFICATION_COOLDOWN_UNTIL, emailVerificationCooldownUntilMs).apply()
+            if (isKeepLoggedInEnabled()) prefs.edit().putString(KEY_SAVED_LOGIN_ID, trimmedEmail).apply()
+            "인증 메일을 보냈어요. 메일함에서 인증 링크를 누른 뒤 [인증 확인]을 눌러 주세요."
+        }.recoverCatching { throw mapAuthException(it) }
     }
 
-    /**
-     * 2단계: 메일 인증 링크 클릭 여부 확인 후 회원가입 완료 처리
-     */
-    suspend fun confirmEmailVerificationAndFinish(
-        loginId: String,
-        keepLoggedIn: Boolean,
-    ): Result<AuthUser> {
+    /** Refreshes Firebase Auth state after the user opens the verification link. */
+    suspend fun confirmEmailVerificationAndFinish(keepLoggedIn: Boolean): Result<AuthUser> {
         val auth = firebaseAuth
             ?: return Result.failure(IllegalStateException("Firebase 인증이 초기화되지 않았습니다."))
         val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("먼저 이메일 [인증 요청]을 눌러주세요."))
+            ?: return Result.failure(IllegalStateException("먼저 회원가입 또는 로그인을 해 주세요."))
         return runCatching {
             user.reload().await()
             val refreshed = auth.currentUser ?: throw IllegalStateException("사용자 정보를 불러올 수 없습니다.")
             if (!refreshed.isEmailVerified) {
-                throw IllegalStateException("아직 이메일 인증이 완료되지 않았습니다. 메일함(스팸함 포함)의 인증 링크를 먼저 눌러주세요.")
+                throw IllegalStateException("인증 메일을 확인해 주세요. 메일함이나 스팸함의 인증 링크를 누른 뒤 다시 확인해 주세요.")
             }
-            pendingVerificationActive = false
+            refreshed.getIdToken(true).await()
             setKeepLoggedInEnabled(keepLoggedIn)
-            val normId = normalizeLoginId(loginId).ifBlank { refreshed.displayName.orEmpty() }
-            if (normId.isNotBlank() && keepLoggedIn) {
-                prefs.edit().putString(KEY_SAVED_LOGIN_ID, normId).apply()
-            }
+            if (keepLoggedIn) prefs.edit().putString(KEY_SAVED_LOGIN_ID, refreshed.email.orEmpty()).apply()
             refreshed.toAuthUser().also { _currentUserFlow.value = it }
         }.recoverCatching { throw mapAuthException(it) }
     }
 
-    suspend fun sendPasswordReset(identifierOrEmail: String): Result<String> {
+    fun hasUnverifiedEmailUser(): Boolean =
+        firebaseAuth?.currentUser?.let { !it.isEmailVerified } == true
+
+    suspend fun resendEmailVerification(): Result<String> {
+        val user = firebaseAuth?.currentUser
+            ?: return Result.failure(IllegalStateException("인증 대기 중인 계정이 없습니다."))
+        if (user.isEmailVerified) return Result.failure(IllegalStateException("이미 이메일 인증이 완료됐어요."))
+        val remainingMs = emailVerificationCooldownUntilMs - System.currentTimeMillis()
+        if (remainingMs > 0L) {
+            val seconds = (remainingMs + 999L) / 1_000L
+            return Result.failure(IllegalStateException("인증 메일 재전송은 ${seconds}초 뒤에 할 수 있어요."))
+        }
+        return runCatching {
+            user.sendEmailVerification().await()
+            emailVerificationCooldownUntilMs = System.currentTimeMillis() + EMAIL_VERIFICATION_COOLDOWN_MS
+            prefs.edit().putLong(KEY_EMAIL_VERIFICATION_COOLDOWN_UNTIL, emailVerificationCooldownUntilMs).apply()
+            "인증 메일을 다시 보냈어요. 메일함을 확인해 주세요."
+        }.recoverCatching { throw mapAuthException(it) }
+    }
+
+    suspend fun sendPasswordReset(emailAddress: String): Result<String> {
         val auth = firebaseAuth
             ?: return Result.failure(IllegalStateException("Firebase 인증이 초기화되지 않았습니다."))
         return runCatching {
-            val email = resolveEmailForIdentifier(identifierOrEmail)
+            val email = emailAddress.trim().lowercase(Locale.US)
+            if (!AuthInputValidation.isValidEmail(email)) {
+                throw IllegalArgumentException("가입 시 사용한 이메일 주소를 입력해 주세요.")
+            }
             auth.sendPasswordResetEmail(email).await()
             "비밀번호 재설정 메일을 $email 로 발송했습니다."
         }.recoverCatching { throw mapAuthException(it) }
@@ -493,8 +223,8 @@ class AuthRepository @Inject constructor(
         if (currentPassword.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("현재 비밀번호를 입력해 주세요."))
         }
-        if (newPassword.length < 6) {
-            return@withContext Result.failure(IllegalArgumentException("새 비밀번호는 6자 이상이어야 합니다."))
+        if (!AuthInputValidation.isValidNewPassword(newPassword)) {
+            return@withContext Result.failure(IllegalArgumentException("새 비밀번호는 8자 이상이어야 합니다."))
         }
         val user = auth.currentUser
             ?: return@withContext Result.failure(IllegalStateException("로그인이 필요합니다."))
@@ -532,7 +262,6 @@ class AuthRepository @Inject constructor(
             )
         }
         return runCatching {
-            pendingVerificationActive = false
             val credentialManager = CredentialManager.create(activityContext)
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
@@ -591,7 +320,6 @@ class AuthRepository @Inject constructor(
     }
 
     fun signOut() {
-        pendingVerificationActive = false
         runCatching { firebaseAuth?.signOut() }
         _currentUserFlow.value = null
     }
@@ -626,7 +354,7 @@ class AuthRepository @Inject constructor(
         val message = when (error) {
             is GetCredentialCancellationException -> "Google 로그인이 취소되었습니다."
             is NoCredentialException -> "기기에 연결된 Google 계정을 찾을 수 없습니다."
-            is FirebaseAuthWeakPasswordException -> "비밀번호가 너무 약합니다. 6자 이상으로 설정해 주세요."
+            is FirebaseAuthWeakPasswordException -> "비밀번호가 너무 약합니다. 8자 이상으로 설정해 주세요."
             is FirebaseAuthInvalidCredentialsException -> "아이디(이메일) 또는 비밀번호가 올바르지 않습니다."
             is FirebaseAuthInvalidUserException -> "등록되지 않은 계정이거나 비활성화된 계정입니다."
             is FirebaseAuthUserCollisionException -> "이미 가입된 이메일 주소입니다."
@@ -639,6 +367,7 @@ class AuthRepository @Inject constructor(
     companion object {
         private const val KEY_KEEP_LOGGED_IN = "keep_logged_in"
         private const val KEY_SAVED_LOGIN_ID = "saved_login_id"
-        private const val MAX_OTP_ATTEMPTS = 5
+        private const val KEY_EMAIL_VERIFICATION_COOLDOWN_UNTIL = "email_verification_cooldown_until"
+        private const val EMAIL_VERIFICATION_COOLDOWN_MS = 60_000L
     }
 }
