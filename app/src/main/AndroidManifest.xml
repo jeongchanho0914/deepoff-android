@@ -45,6 +45,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FocusGuardPro">
 
+        <receiver
+            android:name="pony.tothemoon.focusguard.UserUnlockedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
+
         <!-- App Startup Initializers (무광고: AdInitializer 제거) -->
         <provider
             android:name="androidx.startup.InitializationProvider"
@@ -118,15 +126,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-
-        <!-- 예약 잠금 10분 전 미리 알림 화면 -->
-        <activity
-            android:name="pony.tothemoon.core.alarm.ReminderActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:theme="@style/Theme.FocusGuardPro" />
 
         <!-- 홈 위젯 빠른 잠금 2단계 확인 다이얼로그 -->
         <activity

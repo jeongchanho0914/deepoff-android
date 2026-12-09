@@ -7,4 +7,7 @@ Android focus, phone lock, app lock, website & short-form blocker, reservation s
 - Provide your own `app/google-services.json` for Firebase.
 
 ## Documentation
-- See [docs/README.md](docs/README.md) for security notes, test instructions, and behavior specifications.
+- [Documentation index](docs/README.md)
+- [Lock safety behavior](docs/LOCK_SAFETY.md)
+- [Security notes and remaining risks](docs/SECURITY-NOTES.md)
+- [Testing guide](docs/TESTING.md)

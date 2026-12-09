@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
+import pony.tothemoon.core.safety.LockStabilitySafety
 
 /**
  * 폰 잠금 / 바보폰 모드에서 허용 앱 및 1-Hop 순수 시스템 헬퍼(카메라·권한·시스템 문서/미디어 피커)
@@ -110,9 +111,18 @@ object AllowedAppSessionTracker {
      * - 대상 허용 앱이 화면에 올라온 직후에도 런처 종료 애니메이션 잔여 이벤트가 100~500ms 늦게
      *   도착할 수 있으므로 launchGraceUntilMs를 조기 0으로 지우지 않는다.
      */
-    fun isTransitionFrameAllowed(pkg: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun isTransitionFrameAllowed(
+        pkg: String,
+        dynamicHomePackage: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
         if (nowMs >= launchGraceUntilMs) return false
-        return pkg == launchingTargetPkg || pkg in TRANSITION_FRAME_PACKAGES
+        return LockStabilitySafety.isTransitionFramePackage(
+            packageName = pkg,
+            dynamicHomePackage = dynamicHomePackage,
+            launchingTargetPkg = launchingTargetPkg,
+            staticTransitionPackages = TRANSITION_FRAME_PACKAGES,
+        )
     }
 
     fun isCurrentlyAllowedPackage(pkg: String): Boolean {
@@ -123,8 +133,12 @@ object AllowedAppSessionTracker {
         }
     }
 
-    fun isSystemHelperPackage(context: Context, pkg: String): Boolean {
-        if (pkg.isBlank() || pkg in EXCLUDED_HELPER_PACKAGES) return false
+    fun isSystemHelperPackage(
+        context: Context,
+        pkg: String,
+        dynamicHomePackage: String? = null,
+    ): Boolean {
+        if (pkg.isBlank() || pkg in EXCLUDED_HELPER_PACKAGES || pkg == dynamicHomePackage) return false
         if (pkg in STATIC_SYSTEM_HELPER_PACKAGES) return true
         val dynamic = getOrQueryDynamicHelpers(context)
         return pkg in dynamic

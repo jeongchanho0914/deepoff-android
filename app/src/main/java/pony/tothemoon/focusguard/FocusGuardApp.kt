@@ -1,7 +1,12 @@
 package pony.tothemoon.focusguard
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.UserManager
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +18,7 @@ import pony.tothemoon.core.alarm.LockScheduler
 import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.LockType
+import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.feature.timer.service.LockController
 import pony.tothemoon.feature.timer.service.LockScreenService
 import pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
@@ -32,10 +38,44 @@ class FocusGuardApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val remoteControlScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
+    private var unlockedInitializationStarted = false
+
+    private val userUnlockedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                unregisterReceiver(this)
+                initializeAfterUserUnlock()
+            }
+        }
+    }
 
     override fun onCreate() {
-        FreshStartResetV620.wipeLocalStorageIfNeeded(this)
+        val userUnlocked = isUserUnlocked()
+        if (LockSafetyDecisions.shouldRunCredentialStorageWork(userUnlocked)) {
+            FreshStartResetV620.wipeLocalStorageIfNeeded(this)
+        }
         super.onCreate()
+        if (userUnlocked) {
+            initializeAfterUserUnlock()
+        } else {
+            ContextCompat.registerReceiver(
+                this,
+                userUnlockedReceiver,
+                IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
+    private fun isUserUnlocked(): Boolean =
+        getSystemService(UserManager::class.java)?.isUserUnlocked == true
+
+    private fun initializeAfterUserUnlock() {
+        if (!LockSafetyDecisions.shouldRunCredentialStorageWork(isUserUnlocked())) return
+        if (unlockedInitializationStarted) return
+        unlockedInitializationStarted = true
+        FreshStartResetV620.wipeLocalStorageIfNeeded(this)
         FreshStartResetV620.signOutFirebaseIfResetRan()
         BootSession.init(this)
         remoteControlRepository.startListening { targets ->
