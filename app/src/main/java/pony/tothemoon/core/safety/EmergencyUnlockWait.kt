@@ -47,7 +47,7 @@ sealed interface EmergencyUnlockState {
     data object Ready : EmergencyUnlockState
 }
 
-/** Press and hold for [HOLD_MS], wait [WAIT_MS], then the lock can be ended early (and counts as broken). */
+/** Press and hold for [HOLD_MS], wait [WAIT_MS] (or the user's setting), then the lock can be ended early (and counts as broken). */
 object EmergencyUnlockPolicy {
     const val HOLD_MS = 1_200L
     const val WAIT_MS = 30L * 60L * 1000L
@@ -60,8 +60,9 @@ object EmergencyUnlockPolicy {
         nowWallMs: Long,
         nowElapsedMs: Long,
         currentBootCount: Int,
+        durationMs: Long = WAIT_MS,
     ): EmergencyWait = existing ?: EmergencyWait(
-        durationMs = WAIT_MS,
+        durationMs = durationMs,
         startWallMs = nowWallMs,
         startElapsedMs = nowElapsedMs,
         startBootCount = currentBootCount,

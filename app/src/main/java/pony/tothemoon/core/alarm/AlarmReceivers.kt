@@ -256,11 +256,25 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 }
 
+@AndroidEntryPoint
 class TimeTickReceiver : BroadcastReceiver() {
+    @Inject lateinit var goalStageNotifier: pony.tothemoon.feature.timer.service.GoalStageNotifier
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_TIME_TICK) return
         // 매 1분 시스템 틱 수신 — 주간 랜덤 동기부여/절제 알림 체크
         pony.tothemoon.feature.timer.service.FocusNudgeNotifier.maybeSendPeriodicNudge(context)
+        // 목표 초과 단계 알림: 화면이 켜진 동안만 오는 이 틱에 얹어서, 새 깨우기 없이 단계가 오를 때만 보낸다.
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            try {
+                goalStageNotifier.evaluateAndNotify()
+            } catch (_: Exception) {
+                // 알림 한 번을 놓치는 편이 앱이 죽는 것보다 낫다.
+            } finally {
+                pending?.finish()
+            }
+        }
     }
 }
 

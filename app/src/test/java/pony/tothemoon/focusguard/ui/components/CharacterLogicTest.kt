@@ -5,26 +5,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pony.tothemoon.focusguard.ui.components.character.CharacterCatalog
-import pony.tothemoon.focusguard.ui.components.character.EmotionStage
+import pony.tothemoon.focusguard.ui.components.character.MoodStages
 import pony.tothemoon.focusguard.ui.components.character.EmotionVisuals
 import pony.tothemoon.focusguard.ui.components.character.EyeMath
 import pony.tothemoon.focusguard.ui.components.character.TiltMapper
 import pony.tothemoon.focusguard.ui.components.character.VeinSize
 
 class CharacterLogicTest {
-
-    @Test
-    fun `emotion stage follows usage against the goal`() {
-        val goal = 180
-        assertEquals(0, EmotionStage.fromUsage(usedMinutes = 100, goalMinutes = goal, appGoalsOver = 0))
-        assertEquals(1, EmotionStage.fromUsage(144, goal, 0))
-        assertEquals(2, EmotionStage.fromUsage(180, goal, 0))
-        assertEquals(3, EmotionStage.fromUsage(210, goal, 0))
-        assertEquals(4, EmotionStage.fromUsage(240, goal, 0))
-        assertEquals(4, EmotionStage.fromUsage(100, goal, appGoalsOver = 2))
-        assertEquals("one app goal over is not enough for 폭발", 0, EmotionStage.fromUsage(100, goal, appGoalsOver = 1))
-        assertEquals("edge: 59 minutes over is still 화남", 3, EmotionStage.fromUsage(239, goal, 0))
-    }
 
     @Test
     fun `emotion visuals escalate with the stage`() {
@@ -49,12 +36,12 @@ class CharacterLogicTest {
 
     @Test
     fun `eye shape eases between stages`() {
-        val mid = EmotionStage.moodShape(1.5f)
+        val mid = MoodStages.moodShape(1.5f)
         assertEquals((1.08f + 1.26f) / 2, mid[0], 1e-4f)
         assertEquals((0.72f + 0.5f) / 2, mid[1], 1e-4f)
         assertEquals((6f + 13f) / 2, mid[2], 1e-4f)
-        assertEquals(listOf(1f, 1f, 0f), EmotionStage.moodShape(-3f).toList())
-        assertEquals(listOf(1.58f, 0.3f, 31f), EmotionStage.moodShape(9f).toList())
+        assertEquals(listOf(1f, 1f, 0f), MoodStages.moodShape(-3f).toList())
+        assertEquals(listOf(1.58f, 0.3f, 31f), MoodStages.moodShape(9f).toList())
     }
 
     @Test

@@ -60,7 +60,7 @@ import pony.tothemoon.focusguard.ui.components.ToastItem
 import pony.tothemoon.focusguard.ui.components.ToastStack
 import pony.tothemoon.focusguard.ui.components.character.Character
 import pony.tothemoon.focusguard.ui.components.character.CharacterCatalog
-import pony.tothemoon.focusguard.ui.components.character.EmotionStage
+import pony.tothemoon.focusguard.ui.components.character.MoodStages
 import pony.tothemoon.focusguard.ui.components.character.angerShake
 import pony.tothemoon.focusguard.ui.components.rememberCardStackState
 import pony.tothemoon.focusguard.ui.theme.DeepOff
@@ -204,7 +204,7 @@ private fun Gallery(
                         for (s in 0..4) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Character(0, size = 62.dp, stage = s)
-                                Text(EmotionStage.NAMES[s], style = t.caption, color = c.text2)
+                                Text(MoodStages.NAMES[s], style = t.caption, color = c.text2)
                             }
                         }
                     }
@@ -212,7 +212,7 @@ private fun Gallery(
                         Row(Modifier.padding(20.dp).angerShake(bigStage), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Character(0, size = 132.dp, stage = bigStage)
                             Column {
-                                Text(EmotionStage.NAMES[bigStage], style = t.h2, color = c.text)
+                                Text(MoodStages.NAMES[bigStage], style = t.h2, color = c.text)
                                 Text("목표를 한참 넘겼어요! 지금 멈춰요.", style = t.rowSub, color = c.text2)
                             }
                         }

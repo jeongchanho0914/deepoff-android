@@ -115,10 +115,7 @@ Feature: DeepOff design system tokens, theme settings, motion and component logi
     When the user taps the 90-minute chip and then presses 5
     Then the value is 1 hour 30 minutes after the chip and 13 hours 5 minutes after the digit
 
-  Scenario: emotion stage follows usage against the goal
-    Given a daily goal of 180 minutes
-    When usage is 100, 144, 180, 210 or 240 minutes, or two app goals are over
-    Then the stage is 0, 1, 2, 3, 4 and 4
+  # Which stage applies (usage against goals) is owned by core/usage/EmotionEngine (docs/specs/usage-goals.feature).
 
   Scenario: emotion visuals escalate with the stage
     Given stages 0 to 4

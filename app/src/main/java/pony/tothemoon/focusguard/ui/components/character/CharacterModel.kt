@@ -90,8 +90,11 @@ object CharacterColourResolver {
     }
 }
 
-/** Anger stages 0 평온 · 1 눈치 · 2 언짢음 · 3 화남 · 4 폭발 (DESIGN.md §5 "Anger stages", §8 stage rule). */
-object EmotionStage {
+/**
+ * Anger stages 0 평온 · 1 눈치 · 2 언짢음 · 3 화남 · 4 폭발 as the character draws them (DESIGN.md §5).
+ * Which stage applies is decided by `core.usage.EmotionEngine`; pass its `EmotionState.stage.level`.
+ */
+object MoodStages {
     const val CALM = 0
     const val MAX = 4
     val NAMES = listOf("평온", "눈치", "언짢음", "화남", "폭발")
@@ -104,17 +107,6 @@ object EmotionStage {
         floatArrayOf(1.5f, 0.33f, 26f),
         floatArrayOf(1.58f, 0.3f, 31f),
     )
-
-    fun fromUsage(usedMinutes: Int, goalMinutes: Int, appGoalsOver: Int): Int {
-        val over = usedMinutes - goalMinutes
-        return when {
-            over >= 60 || appGoalsOver >= 2 -> 4
-            over >= 30 -> 3
-            over >= 0 -> 2
-            usedMinutes >= goalMinutes * 0.8f -> 1
-            else -> 0
-        }
-    }
 
     /** Eye shape for a possibly fractional stage, so the eyes ease from one stage to the next. */
     fun moodShape(stage: Float): FloatArray {
@@ -163,8 +155,8 @@ data class EmotionVisuals(
         private val BLINK = arrayOf(intArrayOf(2600, 3200), intArrayOf(1700, 1600), intArrayOf(1000, 1100), intArrayOf(4200, 2600))
 
         fun forStage(stage: Int, reduceMotion: Boolean): EmotionVisuals {
-            val s = stage.coerceIn(0, EmotionStage.MAX)
-            val shape = EmotionStage.moodShape(s.toFloat())
+            val s = stage.coerceIn(0, MoodStages.MAX)
+            val shape = MoodStages.moodShape(s.toFloat())
             val live = EmotionVisuals(
                 stage = s,
                 eyeWidthScale = shape[0],
@@ -228,7 +220,7 @@ object EyeMath {
         val cp = cos(pitch)
         val sp = sin(pitch)
         val tilt = PAIR_TILT * x * y
-        val mm = EmotionStage.moodShape(moodStage)
+        val mm = MoodStages.moodShape(moodStage)
         return listOf(-GAP, GAP).mapIndexed { i, x0 ->
             val z0 = sqrt(1f - x0 * x0)
             val x1 = x0 * cy + z0 * sy

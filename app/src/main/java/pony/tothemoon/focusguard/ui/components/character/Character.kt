@@ -76,7 +76,7 @@ fun Character(
     variant: Int,
     modifier: Modifier = Modifier,
     size: Dp = 120.dp,
-    stage: Int = EmotionStage.CALM,
+    stage: Int = MoodStages.CALM,
     live: Boolean = true,
     sleeping: Boolean = false,
     praise: Boolean = false,
@@ -112,7 +112,7 @@ fun Character(
         }
     }
 
-    val name = v.name + if (stage > 0) ", " + EmotionStage.NAMES[stage.coerceIn(0, 4)] else ""
+    val name = v.name + if (stage > 0) ", " + MoodStages.NAMES[stage.coerceIn(0, 4)] else ""
     Canvas(
         modifier
             .size(size)

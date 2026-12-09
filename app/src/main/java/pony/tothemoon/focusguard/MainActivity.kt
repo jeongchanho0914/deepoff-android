@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var appSettingPreference: AppSettingPreference
+    @javax.inject.Inject lateinit var usageRepository: pony.tothemoon.core.usage.UsageRepository
     private var blockReasonDialog by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: Intent) {
@@ -130,6 +131,13 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshPermissions()
         viewModel.refreshTodayAppUsage()
         viewModel.ensureActiveLockRestored()
+        // 앱이 보이는 동안에만 사용 시간을 1분 간격으로 갱신한다(백그라운드 폴링 없음).
+        usageRepository.setVisible(true)
+    }
+
+    override fun onPause() {
+        usageRepository.setVisible(false)
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
