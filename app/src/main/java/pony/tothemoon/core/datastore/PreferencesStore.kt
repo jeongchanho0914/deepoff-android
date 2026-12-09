@@ -233,6 +233,8 @@ class AppSettingPreference @Inject constructor(
         val BLOCK_YOUTUBE_SHORTS = booleanPreferencesKey("block_youtube_shorts")
         val BLOCK_INSTAGRAM_REELS = booleanPreferencesKey("block_instagram_reels")
         val BLOCK_TIKTOK = booleanPreferencesKey("block_tiktok")
+        val BLOCK_NAVER_CLIP = booleanPreferencesKey("block_naver_clip")
+        val BLOCK_FACEBOOK_REELS = booleanPreferencesKey("block_facebook_reels")
         val BLOCKED_SITES = stringSetPreferencesKey("beta_blocked_sites")
         val BLOCKED_BEHAVIOR_PRESETS = stringSetPreferencesKey("beta_blocked_behavior_presets")
         val CUSTOM_BEHAVIOR_KEYWORDS = stringSetPreferencesKey("beta_custom_behavior_keywords")
@@ -259,6 +261,8 @@ class AppSettingPreference @Inject constructor(
             if (prefs[Keys.BLOCK_YOUTUBE_SHORTS] == true) add(ShortFormPlatform.YOUTUBE)
             if (prefs[Keys.BLOCK_INSTAGRAM_REELS] == true) add(ShortFormPlatform.INSTAGRAM)
             if (prefs[Keys.BLOCK_TIKTOK] == true) add(ShortFormPlatform.TIKTOK)
+            if (prefs[Keys.BLOCK_NAVER_CLIP] == true) add(ShortFormPlatform.NAVER_CLIP)
+            if (prefs[Keys.BLOCK_FACEBOOK_REELS] == true) add(ShortFormPlatform.FACEBOOK)
         }
         AppSettingsSnapshot(
             defaultLockType = prefs[Keys.DEFAULT_LOCK_TYPE]
@@ -442,6 +446,8 @@ class AppSettingPreference @Inject constructor(
                 ShortFormPlatform.YOUTUBE -> prefs[Keys.BLOCK_YOUTUBE_SHORTS] = enabled
                 ShortFormPlatform.INSTAGRAM -> prefs[Keys.BLOCK_INSTAGRAM_REELS] = enabled
                 ShortFormPlatform.TIKTOK -> prefs[Keys.BLOCK_TIKTOK] = enabled
+                ShortFormPlatform.NAVER_CLIP -> prefs[Keys.BLOCK_NAVER_CLIP] = enabled
+                ShortFormPlatform.FACEBOOK -> prefs[Keys.BLOCK_FACEBOOK_REELS] = enabled
             }
         }
     }
