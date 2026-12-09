@@ -122,4 +122,36 @@ class UsageAggregatorTest {
         assertEquals(at(15, 30, zone = ny, date = LocalDate.of(2026, 3, 8)), eNy)
         assertEquals(DayBoundary.startOfDayMs(LocalDate.of(2026, 3, 8), ny), sNy)
     }
+
+    private fun fgA(pkg: String, cls: String, t: Long) = UsageEventRecord(pkg, UsageEventKind.FOREGROUND, t, cls)
+    private fun bgA(pkg: String, cls: String, t: Long) = UsageEventRecord(pkg, UsageEventKind.BACKGROUND, t, cls)
+
+    @Test
+    fun `switching activities inside one app keeps the app session open`() {
+        // PAUSED(A) -> RESUMED(B) -> STOPPED(A): the late STOPPED of A must not close B's session.
+        val r = agg(
+            listOf(
+                fgA("ig", "Feed", at(10)),
+                bgA("ig", "Feed", at(10, 10)),
+                fgA("ig", "Story", at(10, 10)),
+                bgA("ig", "Feed", at(10, 10, 1)),
+                bgA("ig", "Story", at(10, 30)),
+            ),
+        )
+        assertEquals(30 * min, r.perAppMs["ig"])
+        assertEquals(30 * min, r.totalMs)
+    }
+
+    @Test
+    fun `a background event without an activity name closes every activity of that app`() {
+        val r = agg(listOf(fgA("yt", "Main", at(9)), fgA("yt", "Player", at(9, 5)), bg("yt", at(9, 20))))
+        assertEquals(20 * min, r.perAppMs["yt"])
+    }
+
+    @Test
+    fun `an app already in front before the window counts from the window start`() {
+        val r = agg(listOf(fg("yt", at(23, 30, date = day.minusDays(1)))), end = at(0, 40))
+        assertEquals(40 * min, r.perAppMs["yt"])
+        assertEquals(40, r.hourlyMinutes[0])
+    }
 }

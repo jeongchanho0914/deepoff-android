@@ -5,7 +5,7 @@
 ## 사용 시간 (`core/usage`)
 
 - `UsageAccess`: `PACKAGE_USAGE_STATS` 권한 확인과 설정 화면 딥링크. 기존 권한 화면(설정 › 필요한 권한, 온보딩)이 이걸 써요.
-- `UsageAggregator`(순수 함수): 앞/뒤/화면 꺼짐 이벤트 → 앱별 시간, 오늘 합계, 시간대별 24칸. 겹친 앱(분할 화면)은 합계에 한 번만 세어요. DeepOff 자신은 빼요. 시간대 칸은 현지 시계 기준이라 KST·서머타임 모두 안전해요.
+- `UsageAggregator`(순수 함수): 앞/뒤/화면 꺼짐 이벤트 → 앱별 시간, 오늘 합계, 시간대별 24칸. 앞/뒤는 **활동(클래스)별로** 짝을 맞춰서, 한 앱 안에서 화면을 옮길 때 늦게 오는 STOPPED 가 세션을 일찍 닫지 않아요. 창 시작 전 이벤트는 시작 시각으로 당겨 세므로, 자정에 이미 앞에 있던 앱도 자정부터 세요(캐시는 창보다 6시간 앞부터 이벤트를 읽어요, `SEED_LOOKBACK_MS`). 겹친 앱(분할 화면)은 합계에 한 번만 세어요. DeepOff 자신은 빼요. 시간대 칸은 현지 시계 기준이라 KST·서머타임 모두 안전해요.
 - `UsageCategories`: 영상·SNS·메신저·기타. 안드로이드 `ApplicationInfo.category`를 쓰되, 카카오톡 같은 한국 앱은 작은 예외 목록이 우선해요.
 - `UsageSnapshotCache` / `UsageRepository`: 한 번 계산한 결과(`UsageSnapshot`: 오늘 합계, 시간대별, 어제 같은 시각, 앱별, 종류별, 앱 이름, 어제 전체)를 **1분** 동안 재사용해요. 새 날, 시계 되감기, `force`는 바로 다시 계산해요. 권한이 없으면 아무것도 읽지 않고 빈 결과(`accessGranted=false`)를 줘요. 앱이 보이는 동안(`MainActivity.onResume`~`onPause`)에만 1분마다 갱신하고, 보이지 않을 땐 돌지 않아요.
 - `FocusHistory` / `FocusHistoryRepository`: 잠금 세션 DB(`lock_usages`)로 최근 15주(105일) 날짜별 집중 분. 자정을 넘긴 세션은 날짜별로 나눠요.

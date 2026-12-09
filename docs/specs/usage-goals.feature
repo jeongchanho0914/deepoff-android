@@ -60,6 +60,22 @@ Feature: 기기 안에서 계산하는 사용 시간, 목표 대비 감정 5단�
     When 어제 같은 시각까지의 구간을 구해요
     Then 어제 0시부터 어제 15:30 까지예요(서머타임 날도 벽시계 기준이에요)
 
+  # ui-screens 후속 수정(리뷰 지적): 활동별 짝 맞추기, 시작 시점에 이미 앞에 있던 앱
+  Scenario: switching activities inside one app keeps the app session open
+    Given 인스타그램 안에서 피드가 멈추고(PAUSED) 스토리가 열린(RESUMED) 뒤에 피드가 늦게 STOPPED 돼요
+    When 집계해요
+    Then 스토리가 닫힐 때까지 한 세션으로 30분을 세요(늦은 STOPPED 가 세션을 일찍 닫지 않아요)
+
+  Scenario: a background event without an activity name closes every activity of that app
+    Given 활동 이름 없이 앱 전체가 뒤로 가는 이벤트가 와요
+    When 집계해요
+    Then 그 앱의 모든 활동이 그 시각에 닫혀요
+
+  Scenario: an app already in front before the window counts from the window start
+    Given 어제 23:30 에 앞으로 나온 앱이 아직 앞에 있어요
+    When 오늘 0시부터 00:40 까지 집계해요
+    Then 40분이 0시 칸에 들어가요
+
   # ---- c1: 앱 종류 (core/usage/UsageCategoriesTest) ----
 
   Scenario: koreanAppOverrideBeatsTheSystemCategory
@@ -130,6 +146,11 @@ Feature: 기기 안에서 계산하는 사용 시간, 목표 대비 감정 5단�
     Given 23:59:30 에 집계했어요
     When 00:00:10 에 요청해요
     Then 1분이 안 지났어도 새 날로 다시 읽어요
+
+  Scenario: an app in front since before midnight counts from midnight
+    Given 앱이 어제 23:30 부터 앞에 있고 자정 뒤로는 이벤트가 없어요
+    When 00:40 에 오늘 스냅샷을 만들어요
+    Then 자정보다 6시간 앞까지 이벤트를 읽어서 그 앱을 40분으로 세요
 
   # ---- c1: 목표 저장 (core/datastore/UsageGoalsCodecTest) ----
 

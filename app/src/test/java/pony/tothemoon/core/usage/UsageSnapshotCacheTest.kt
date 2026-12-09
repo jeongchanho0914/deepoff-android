@@ -103,4 +103,15 @@ class UsageSnapshotCacheTest {
         assertEquals("YT", snap.appLabels["yt"])
         assertEquals(20, snap.hourlyMinutes[10])
     }
+
+    @Test
+    fun `an app in front since before midnight counts from midnight`() {
+        val opened = at(23, 30, date = day.minusDays(1))
+        val all = listOf(UsageEventRecord("yt", UsageEventKind.FOREGROUND, opened))
+        source.provider = { s, e -> all.filter { it.timeMs in s..e } }
+        now = at(0, 40)
+        val snap = cache.get(force = true)
+        assertEquals(40 * 60_000L, snap.totalMs)
+        assertEquals(40 * 60_000L, snap.perAppMs["yt"])
+    }
 }
