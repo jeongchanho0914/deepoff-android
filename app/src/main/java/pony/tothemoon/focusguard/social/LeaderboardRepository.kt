@@ -12,6 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -213,11 +216,9 @@ data class FriendLeaderboardEntry(
     val isFocusingNow: Boolean,
     val focusStartEpochMs: Long,
     val isMe: Boolean = false,
-    val currentAppName: String = "",
     val todayUsageMinutes: Int = 0,
     val dailyUsageMinutes: List<Int> = emptyList(),
     val dailyFocusMinutes: List<Int> = emptyList(),
-    val topApps: List<String> = emptyList(),
     val activityStatus: String = ActivityStatus.IDLE,
     val isFocusing: Boolean = isFocusingNow,
     val username: String = "",
@@ -240,22 +241,22 @@ class LeaderboardRepository @Inject constructor(
 
     fun isAvailable(): Boolean = firestore != null
 
-    fun getCachedFriendCode(uid: String, nickname: String = ""): String {
+    private val _usernameNotice = MutableStateFlow<String?>(null)
+
+    /** Set when the sign-up username could not be claimed during the first profile write; null otherwise. */
+    val usernameNotice: StateFlow<String?> = _usernameNotice.asStateFlow()
+
+    /** The code last seen on this account's profile, or "" before the first profile load. Never invents one. */
+    fun getCachedFriendCode(uid: String): String {
         val saved = localPrefs.getString("friend_code_$uid", null)?.trim()
-        if (!saved.isNullOrBlank() && FriendCodeGenerator.isValid(saved)) return saved
-        return generateFriendCode(uid, nickname).also { saveCachedFriendCode(uid, it) }
+        return saved?.takeIf(FriendCodeGenerator::isValid).orEmpty()
     }
 
     private fun saveCachedFriendCode(uid: String, code: String) {
         localPrefs.edit().putString("friend_code_$uid", code).apply()
     }
 
-    fun sanitizeFriendId(nickname: String, uid: String): String = generateFriendCode(uid, nickname)
-
-    fun generateFriendCode(uid: String, nickname: String = ""): String = FriendCodeGenerator.generate()
-
-    private fun isValidLoginId(username: String): Boolean =
-        username.length in 4..16 && username.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
+    private fun isValidLoginId(username: String): Boolean = UsernameClaimPolicy.isValidLoginId(username)
 
     private fun normalizeLoginId(raw: String): String = raw.trim().lowercase(Locale.US).replace(" ", "")
 
@@ -288,7 +289,8 @@ class LeaderboardRepository @Inject constructor(
             val userRef = db.collection(COLLECTION_USERS).document(cleanUid)
             val existing = userRef.get().await()
             val oldCode = existing.getString("friendCode")?.trim().orEmpty()
-            val resolvedCode = oldCode.takeIf(FriendCodeGenerator::isValid) ?: getCachedFriendCode(cleanUid, safeNickname)
+            // Only a profile without a usable code gets a new one; the old code doc is then deleted below.
+            val resolvedCode = oldCode.takeIf(FriendCodeGenerator::isValid) ?: FriendCodeGenerator.generate()
             saveCachedFriendCode(cleanUid, resolvedCode)
 
             val todayKey = currentTodayDateKey()
@@ -312,7 +314,15 @@ class LeaderboardRepository @Inject constructor(
             val dailyFocusMinutes = parseDailyMinutesList(existing, "dailyFocusMinutes")
             val existingUsername = existing.getString("username")?.trim().orEmpty()
             val requestedUsername = normalizeLoginId(desiredUsername.orEmpty()).takeIf(::isValidLoginId)
-            val resolvedUsername = existingUsername.takeIf(::isValidLoginId) ?: requestedUsername
+            val usernameDecision = UsernameClaimPolicy.decide(
+                existing = existingUsername,
+                requested = requestedUsername,
+            ) { name -> lookupUsernameOwnership(db, name, cleanUid) }
+            val resolvedUsername = when (usernameDecision) {
+                is UsernameClaimPolicy.Decision.Keep -> usernameDecision.username
+                is UsernameClaimPolicy.Decision.Claim -> usernameDecision.username
+                UsernameClaimPolicy.Decision.Drop -> null
+            }
             val photoBase64 = existing.getString("photoBase64")
 
             val profileData = buildUserProfileMap(
@@ -337,32 +347,62 @@ class LeaderboardRepository @Inject constructor(
             val codeRef = db.collection(COLLECTION_FRIEND_CODES).document(resolvedCode)
             val usernameRef = resolvedUsername?.let { db.collection(COLLECTION_USERNAMES).document(it) }
 
-            val batch = db.batch()
-            batch.set(userRef, withLegacyAppNameDeletes(profileData), SetOptions.merge())
-            batch.set(db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid), publicProfileData, SetOptions.merge())
-            batch.set(
-                codeRef,
-                mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
-                SetOptions.merge(),
-            )
-            if (usernameRef != null) {
-                batch.set(
-                    usernameRef,
-                    mapOf("uid" to cleanUid, "updatedAt" to FieldValue.serverTimestamp()),
+            val legacyCode = oldCode.takeIf {
+                it.isNotBlank() && it != resolvedCode && !FriendCodeGenerator.isValid(it) && '/' !in it
+            }
+            fun buildBatch(deleteLegacyCode: Boolean, withUsername: Boolean) = db.batch().apply {
+                // A username that cannot be claimed is removed from the profile instead of blocking every write.
+                val keepUsername = withUsername && resolvedUsername != null
+                val base = withLegacyAppNameDeletes(profileData, FieldValue.delete())
+                val profileWrite = when {
+                    keepUsername -> base
+                    existingUsername.isNotBlank() -> base - "username" + ("username" to FieldValue.delete())
+                    else -> base - "username"
+                }
+                set(userRef, profileWrite, SetOptions.merge())
+                set(db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid), publicProfileData, SetOptions.merge())
+                set(
+                    codeRef,
+                    mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
+                    SetOptions.merge(),
                 )
+                if (keepUsername && usernameRef != null) {
+                    set(usernameRef, mapOf("uid" to cleanUid, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+                // The rules require the old code doc to go when the profile's code changes (no code hoarding).
+                if (deleteLegacyCode && legacyCode != null) {
+                    delete(db.collection(COLLECTION_FRIEND_CODES).document(legacyCode))
+                }
             }
-            if (existingUsername.isNotBlank() && existingUsername != resolvedUsername) {
-                batch.delete(db.collection(COLLECTION_USERNAMES).document(existingUsername))
+            // Retry ladder for races and legacy leftovers: someone may take the name between the lookup and the
+            // commit, and a legacy code doc owned by someone else cannot be deleted. The profile must still move on.
+            var obtainedUsername = resolvedUsername
+            try {
+                buildBatch(deleteLegacyCode = true, withUsername = true).commit().await()
+            } catch (first: Exception) {
+                if (!isPermissionDenied(first)) throw first
+                try {
+                    obtainedUsername = null
+                    buildBatch(deleteLegacyCode = true, withUsername = false).commit().await()
+                } catch (second: Exception) {
+                    if (legacyCode == null || !isPermissionDenied(second)) throw second
+                    buildBatch(deleteLegacyCode = false, withUsername = false).commit().await()
+                }
             }
-            if (oldCode.isNotBlank() && oldCode != resolvedCode && !FriendCodeGenerator.isValid(oldCode)) {
-                batch.delete(db.collection(COLLECTION_FRIEND_CODES).document(oldCode))
-            }
-            batch.commit().await()
+            _usernameNotice.value = UsernameClaimPolicy.noticeFor(requestedUsername, obtainedUsername)
             resolvedCode
         }
     }
 
     suspend fun updateProfileAndFriendId(
+        uid: String,
+        newNickname: String,
+        newRawCode: String,
+    ): Result<String> = withProfileRepair(uid.trim(), sanitizeNickname(newNickname)) {
+        updateProfileAndFriendIdOnce(uid, newNickname, newRawCode).getOrThrow()
+    }
+
+    private suspend fun updateProfileAndFriendIdOnce(
         uid: String,
         newNickname: String,
         newRawCode: String,
@@ -379,19 +419,16 @@ class LeaderboardRepository @Inject constructor(
             val userRef = db.collection(COLLECTION_USERS).document(cleanUid)
             val existing = userRef.get().await()
             val oldCode = existing.getString("friendCode")?.trim().orEmpty()
-                .ifBlank { getCachedFriendCode(cleanUid, safeNickname) }
-            val normalizedNew = newRawCode
-                .trim()
-                .uppercase(Locale.US)
-                .replace(" ", "")
+            // A blank input keeps the current code.
+            val normalizedNew = normalizeFriendCode(newRawCode).ifBlank { oldCode }
             if (!FriendCodeGenerator.isValid(normalizedNew)) {
-                throw IllegalArgumentException("친구 코드는 모호한 문자를 뺀 영문 대문자·숫자 8자리여야 합니다.")
+                throw IllegalArgumentException("친구 코드는 모호한 문자를 뺀 영문 대문자·숫자 8자리여야 해요.")
             }
             if (normalizedNew != oldCode) {
                 val targetCodeDoc = db.collection(COLLECTION_FRIEND_CODES).document(normalizedNew).get().await()
                 val ownerUid = targetCodeDoc.getString("uid")
                 if (targetCodeDoc.exists() && ownerUid != null && ownerUid != cleanUid) {
-                    throw IllegalStateException("이미 다른 사용자가 사용 중인 아이디입니다.")
+                    throw IllegalStateException("이미 다른 사용자가 사용 중인 친구 코드예요.")
                 }
             }
 
@@ -436,7 +473,7 @@ class LeaderboardRepository @Inject constructor(
                 username = resolvedUsername,
             )
             val batch = db.batch()
-            batch.set(userRef, withLegacyAppNameDeletes(userData), SetOptions.merge())
+            batch.set(userRef, withLegacyAppNameDeletes(userData, FieldValue.delete()), SetOptions.merge())
             batch.set(
                 db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
                 buildPublicProfileMap(cleanUid, safeNickname, normalizedNew, existing.getString("photoBase64")),
@@ -447,7 +484,7 @@ class LeaderboardRepository @Inject constructor(
                 mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
                 SetOptions.merge(),
             )
-            if (normalizedNew != oldCode && oldCode.isNotBlank()) {
+            if (normalizedNew != oldCode && oldCode.isNotBlank() && '/' !in oldCode) {
                 batch.delete(db.collection(COLLECTION_FRIEND_CODES).document(oldCode))
             }
             batch.commit().await()
@@ -502,47 +539,29 @@ class LeaderboardRepository @Inject constructor(
             return@withContext Result.failure(IllegalArgumentException("유효하지 않은 사용자 ID입니다."))
         }
         val safeNickname = sanitizeNickname(nickname)
-        val friendCode = getCachedFriendCode(cleanUid, safeNickname)
-        val clampedToday = todayFocusMinutes.coerceIn(0, MAX_TODAY_MINUTES)
-        val clampedUsage = todayUsageMinutes.coerceIn(0, MAX_TODAY_MINUTES)
-        val clampedWeek = weekFocusMinutes.coerceIn(0, MAX_WEEK_MINUTES)
-        val clampedStreak = streakDays.coerceIn(0, MAX_STREAK_DAYS)
-        val clampedStartEpoch = if (isFocusingNow) {
-            focusStartEpochMs.coerceIn(0L, MAX_EPOCH_MS)
-        } else {
-            0L
-        }
-        val safeDailyUsage = sanitizeDailyMinutesList(dailyUsageMinutes)
-        val safeDailyFocus = sanitizeDailyMinutesList(dailyFocusMinutes)
-        val safeStatus = if (isFocusingNow) {
-            ActivityStatus.FOCUSING
-        } else {
-            ActivityStatus.normalize(activityStatus)
-        }
 
-        runCatching {
-            val userData = buildUserProfileMap(
+        withProfileRepair(cleanUid, safeNickname) {
+            val friendCode = resolveFriendCodeForSync(db, cleanUid, safeNickname)
+            val userData = buildFocusSyncPayload(
                 uid = cleanUid,
                 nickname = safeNickname,
                 friendCode = friendCode,
                 todayDate = currentTodayDateKey(),
-                todayFocusMinutes = clampedToday,
-                todayUsageMinutes = clampedUsage,
                 weekKey = currentWeekKey(),
-                weekFocusMinutes = clampedWeek,
-                streakDays = clampedStreak,
+                todayFocusMinutes = todayFocusMinutes,
+                todayUsageMinutes = todayUsageMinutes,
+                weekFocusMinutes = weekFocusMinutes,
+                streakDays = streakDays,
                 isFocusingNow = isFocusingNow,
-                focusStartEpochMs = clampedStartEpoch,
-                dailyUsageMinutes = safeDailyUsage,
-                dailyFocusMinutes = safeDailyFocus,
-                activityStatus = safeStatus,
+                focusStartEpochMs = focusStartEpochMs,
+                dailyUsageMinutes = dailyUsageMinutes,
+                dailyFocusMinutes = dailyFocusMinutes,
+                activityStatus = activityStatus,
+                updatedAt = FieldValue.serverTimestamp(),
+                deleteMarker = FieldValue.delete(),
             )
             val batch = db.batch()
-            batch.set(
-                db.collection(COLLECTION_USERS).document(cleanUid),
-                withLegacyAppNameDeletes(userData),
-                SetOptions.merge(),
-            )
+            batch.set(db.collection(COLLECTION_USERS).document(cleanUid), userData, SetOptions.merge())
             batch.set(
                 db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
                 buildPublicProfileMap(cleanUid, safeNickname, friendCode, photoBase64 = null),
@@ -558,6 +577,34 @@ class LeaderboardRepository @Inject constructor(
         }
     }
 
+    /**
+     * The profile's own code, never a fresh one: a new random code would orphan the old code doc and the rules
+     * require the old doc to be deleted when the profile's code changes. Only a profile that has no usable
+     * code yet is bootstrapped through [ensureUserProfile].
+     */
+    private suspend fun resolveFriendCodeForSync(db: FirebaseFirestore, uid: String, nickname: String): String {
+        getCachedFriendCode(uid).takeIf { it.isNotBlank() }?.let { return it }
+        val stored = db.collection(COLLECTION_USERS).document(uid).get().await()
+            .getString("friendCode")?.trim().orEmpty()
+        if (FriendCodeGenerator.isValid(stored)) {
+            saveCachedFriendCode(uid, stored)
+            return stored
+        }
+        return ensureUserProfile(uid, nickname).getOrThrow()
+    }
+
+    /**
+     * Runs a profile write; when the rules reject it, a stale legacy username or friend code on the profile is
+     * the usual cause, so the profile is repaired once through [ensureUserProfile] and the write is retried.
+     */
+    private suspend fun <T> withProfileRepair(uid: String, nickname: String, block: suspend () -> T): Result<T> {
+        val first = runCatching { block() }
+        val failure = first.exceptionOrNull() ?: return first
+        if (!isPermissionDenied(failure)) return first
+        if (ensureUserProfile(uid, nickname).isFailure) return first
+        return runCatching { block() }
+    }
+
     suspend fun updateProfilePhoto(uid: String, photoBase64: String): Result<Unit> = withContext(Dispatchers.IO) {
         val db = firestore
             ?: return@withContext Result.failure(IllegalStateException("Firestore가 초기화되지 않았습니다."))
@@ -568,14 +615,14 @@ class LeaderboardRepository @Inject constructor(
         if (photoBase64.length > MAX_PROFILE_PHOTO_BASE64_LENGTH) {
             return@withContext Result.failure(IllegalArgumentException("프로필 사진 용량이 너무 큽니다. 다른 이미지를 선택해 주세요."))
         }
-        runCatching {
+        val fallbackName = runCatching { FirebaseAuth.getInstance().currentUser?.displayName }.getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "사용자"
+        withProfileRepair(cleanUid, fallbackName) {
             val userRef = db.collection(COLLECTION_USERS).document(cleanUid)
             val snap = userRef.get().await()
             if (!snap.exists()) {
-                val fallbackName = FirebaseAuth.getInstance().currentUser?.displayName
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "사용자"
                 ensureUserProfile(cleanUid, fallbackName).getOrThrow()
             }
             val payload = mapOf(
@@ -583,7 +630,7 @@ class LeaderboardRepository @Inject constructor(
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             val batch = db.batch()
-            batch.set(userRef, withLegacyAppNameDeletes(payload), SetOptions.merge())
+            batch.set(userRef, withLegacyAppNameDeletes(payload, FieldValue.delete()), SetOptions.merge())
             batch.set(
                 db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
                 mapOf(
@@ -748,7 +795,7 @@ class LeaderboardRepository @Inject constructor(
                     ?: authUser?.displayName.orEmpty(),
             )
             val fromFriendCode = mySnap?.getString("friendCode")?.trim()?.takeIf { it.isNotBlank() }
-                ?: getCachedFriendCode(cleanMyUid, fromDisplayName)
+                ?: getCachedFriendCode(cleanMyUid)
             val fromUsername = mySnap?.getString("username")?.trim()?.takeIf { it.isNotBlank() }
                 ?: fromFriendCode.lowercase(Locale.US)
 
@@ -795,7 +842,6 @@ class LeaderboardRepository @Inject constructor(
                 if (fromUid.isBlank() || fromUid == cleanMyUid) return@mapNotNull null
                 val fromDisplayName = sanitizeNickname(doc.getString("fromDisplayName").orEmpty())
                 val fromFriendCode = doc.getString("fromFriendCode")?.trim().orEmpty()
-                    .ifBlank { sanitizeFriendId(fromDisplayName, fromUid) }
                 val fromUsername = doc.getString("fromUsername")?.trim().orEmpty()
                     .ifBlank { fromFriendCode.lowercase(Locale.US) }
                 val createdAtMs = doc.getLong("createdAtMs")
@@ -1014,14 +1060,13 @@ class LeaderboardRepository @Inject constructor(
                             FriendLeaderboardEntry(
                                 uid = fUid,
                                 nickname = fallbackName,
-                                friendCode = sanitizeFriendId(fallbackName, fUid),
+                                friendCode = "",
                                 todayFocusMinutes = 0,
                                 weekFocusMinutes = 0,
                                 streakDays = 0,
                                 isFocusingNow = false,
                                 focusStartEpochMs = 0L,
                                 isMe = false,
-                                currentAppName = "",
                             )
                         }
                     }
@@ -1059,7 +1104,7 @@ class LeaderboardRepository @Inject constructor(
         val friendCode = snap.getString("friendCode")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
-            ?: sanitizeFriendId(nickname, uid)
+            .orEmpty()
 
         val storedTodayDate = snap.getString("todayDate").orEmpty()
         val storedWeekKey = snap.getString("weekKey").orEmpty()
@@ -1090,18 +1135,8 @@ class LeaderboardRepository @Inject constructor(
         } else {
             ActivityStatus.normalize(snap.getString("activityStatus"))
         }
-        val currentAppName = if (isFocusingNow) {
-            ""
-        } else {
-            sanitizeCurrentAppName(snap.getString("currentAppName"))
-        }
         val dailyUsageMinutes = parseDailyMinutesList(snap, "dailyUsageMinutes")
         val dailyFocusMinutes = parseDailyMinutesList(snap, "dailyFocusMinutes")
-        val topApps = if (storedTodayDate == todayKey) {
-            parseTopAppsList(snap)
-        } else {
-            emptyList()
-        }
 
         val username = snap.getString("username").orEmpty()
             .ifBlank { snap.getString("friendCode").orEmpty() }
@@ -1117,11 +1152,9 @@ class LeaderboardRepository @Inject constructor(
             isFocusingNow = isFocusingNow,
             focusStartEpochMs = if (isFocusingNow) startEpoch else 0L,
             isMe = isMe,
-            currentAppName = currentAppName,
             todayUsageMinutes = todayUsageMinutes,
             dailyUsageMinutes = dailyUsageMinutes,
             dailyFocusMinutes = dailyFocusMinutes,
-            topApps = topApps,
             activityStatus = activityStatus,
             isFocusing = isFocusingNow,
             username = username,
@@ -1167,11 +1200,6 @@ class LeaderboardRepository @Inject constructor(
         photoBase64 = photoBase64,
     )
 
-    private fun withLegacyAppNameDeletes(payload: Map<String, Any>): Map<String, Any> = payload + mapOf(
-        "currentAppName" to FieldValue.delete(),
-        "topApps" to FieldValue.delete(),
-    )
-
     private fun buildPublicProfileMap(
         uid: String,
         nickname: String,
@@ -1185,9 +1213,6 @@ class LeaderboardRepository @Inject constructor(
         if (photoBase64 != null) put("photoBase64", photoBase64)
     }
 
-    private fun sanitizeCurrentAppName(raw: String?): String =
-        raw?.trim()?.take(MAX_APP_NAME_LENGTH).orEmpty()
-
     private fun sanitizeDailyMinutesList(raw: List<Int>): List<Int> =
         raw.takeLast(7).map { it.coerceIn(0, MAX_TODAY_MINUTES) }
 
@@ -1195,14 +1220,6 @@ class LeaderboardRepository @Inject constructor(
         val raw = snap.get(field) as? List<*> ?: return emptyList()
         return raw.mapNotNull { (it as? Number)?.toInt()?.coerceIn(0, MAX_TODAY_MINUTES) }
             .takeLast(7)
-    }
-
-    private fun parseTopAppsList(snap: DocumentSnapshot): List<String> {
-        val raw = snap.get("topApps") as? List<*> ?: return emptyList()
-        return raw.mapNotNull { item ->
-            val s = (item as? String)?.trim()?.take(MAX_APP_NAME_LENGTH)
-            if (s.isNullOrBlank() || !s.contains(":")) null else s
-        }.take(MAX_TOP_APPS_COUNT)
     }
 
     private fun sanitizeNickname(raw: String): String =
@@ -1231,8 +1248,6 @@ class LeaderboardRepository @Inject constructor(
         private const val MAX_STREAK_DAYS = 3650
         private const val MAX_EPOCH_MS = 4_102_444_800_000L
         private const val STALE_FOCUS_WINDOW_MS = 24L * 60L * 60L * 1000L
-        private const val MAX_APP_NAME_LENGTH = 60
-        private const val MAX_TOP_APPS_COUNT = 3
         private const val MAX_PROFILE_PHOTO_BASE64_LENGTH = 39_000
     }
 }
@@ -1275,4 +1290,55 @@ internal fun buildProfilePayload(
     put("updatedAt", updatedAt)
     if (!username.isNullOrBlank()) put("username", username.trim())
     if (photoBase64 != null) put("photoBase64", photoBase64)
+}
+
+/** Fields older app versions uploaded; every profile write now deletes them. */
+internal val LEGACY_APP_NAME_FIELDS = listOf("currentAppName", "topApps")
+
+/** [deleteMarker] is `FieldValue.delete()` in production; tests pass a plain marker object. */
+internal fun withLegacyAppNameDeletes(payload: Map<String, Any>, deleteMarker: Any): Map<String, Any> =
+    payload + LEGACY_APP_NAME_FIELDS.associateWith { deleteMarker }
+
+/** Everything `syncFocusStats` writes to `users/{uid}`: clamped numbers, category only, no app names. */
+internal fun buildFocusSyncPayload(
+    uid: String,
+    nickname: String,
+    friendCode: String,
+    todayDate: String,
+    weekKey: String,
+    todayFocusMinutes: Int,
+    todayUsageMinutes: Int,
+    weekFocusMinutes: Int,
+    streakDays: Int,
+    isFocusingNow: Boolean,
+    focusStartEpochMs: Long,
+    dailyUsageMinutes: List<Int>,
+    dailyFocusMinutes: List<Int>,
+    activityStatus: String,
+    updatedAt: Any,
+    deleteMarker: Any,
+): Map<String, Any> {
+    val maxDay = 1440
+    val maxWeek = 10080
+    val maxStreak = 3650
+    val maxEpoch = 4_102_444_800_000L
+    val payload = buildProfilePayload(
+        uid = uid,
+        nickname = nickname,
+        friendCode = friendCode,
+        todayDate = todayDate,
+        todayFocusMinutes = todayFocusMinutes.coerceIn(0, maxDay),
+        todayUsageMinutes = todayUsageMinutes.coerceIn(0, maxDay),
+        weekKey = weekKey,
+        weekFocusMinutes = weekFocusMinutes.coerceIn(0, maxWeek),
+        streakDays = streakDays.coerceIn(0, maxStreak),
+        isFocusingNow = isFocusingNow,
+        focusStartEpochMs = if (isFocusingNow) focusStartEpochMs.coerceIn(0L, maxEpoch) else 0L,
+        dailyUsageMinutes = dailyUsageMinutes.takeLast(7).map { it.coerceIn(0, maxDay) },
+        dailyFocusMinutes = dailyFocusMinutes.takeLast(7).map { it.coerceIn(0, maxDay) },
+        activityStatus = if (isFocusingNow) ActivityStatus.FOCUSING else ActivityStatus.normalize(activityStatus),
+        platform = "android",
+        updatedAt = updatedAt,
+    )
+    return withLegacyAppNameDeletes(payload, deleteMarker)
 }

@@ -25,4 +25,21 @@ class AuthInputValidationTest {
         assertFalse(AuthInputValidation.canEditLoginCredentials(isSignUpMode = true, emailVerificationSent = true))
         assertTrue(AuthInputValidation.canEditLoginCredentials(isSignUpMode = true, emailVerificationSent = false))
     }
+
+    @Test
+    fun `인증 메일을 보낸 적 없는 계정은 보내기 버튼이 바로 열려 있다`() {
+        // Existing accounts from before the update were never mailed: no fake "check your mailbox" and no cooldown.
+        assertTrue(AuthInputValidation.verificationPanelMessage(mailSent = false).contains("인증 메일 보내기"))
+        assertFalse(AuthInputValidation.verificationPanelMessage(mailSent = false).startsWith("인증 메일을 확인해"))
+        assertEquals("인증 메일 보내기", AuthInputValidation.resendButtonLabel(mailSent = false, cooldownSeconds = 0))
+        assertTrue(AuthInputValidation.canSendVerificationMail(mailSent = false, cooldownSeconds = 42, isLoading = false))
+
+        // After a mail went out the user is asked to check the mailbox and the button waits for the cooldown.
+        assertTrue(AuthInputValidation.verificationPanelMessage(mailSent = true).startsWith("인증 메일을 확인해"))
+        assertEquals("42초 후 재전송", AuthInputValidation.resendButtonLabel(mailSent = true, cooldownSeconds = 42))
+        assertEquals("인증 메일 재전송", AuthInputValidation.resendButtonLabel(mailSent = true, cooldownSeconds = 0))
+        assertFalse(AuthInputValidation.canSendVerificationMail(mailSent = true, cooldownSeconds = 42, isLoading = false))
+        assertTrue(AuthInputValidation.canSendVerificationMail(mailSent = true, cooldownSeconds = 0, isLoading = false))
+        assertFalse(AuthInputValidation.canSendVerificationMail(mailSent = false, cooldownSeconds = 0, isLoading = true))
+    }
 }

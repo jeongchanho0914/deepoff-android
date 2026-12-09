@@ -85,6 +85,7 @@ fun AuthGateScreen(
     errorMessage: String?,
     infoMessage: String?,
     emailVerificationSent: Boolean,
+    verificationMailSent: Boolean,
     initialLoginId: String,
     initialKeepLoggedIn: Boolean,
     onGoogleSignIn: (keepLoggedIn: Boolean) -> Unit,
@@ -121,8 +122,8 @@ fun AuthGateScreen(
         }
     }
 
-    LaunchedEffect(emailVerificationSent, infoMessage) {
-        if (emailVerificationSent && !infoMessage.isNullOrBlank() && resendCooldownUntilMs == 0L) {
+    LaunchedEffect(emailVerificationSent, verificationMailSent) {
+        if (emailVerificationSent && verificationMailSent && resendCooldownUntilMs == 0L) {
             resendCooldownUntilMs = System.currentTimeMillis() + EMAIL_RESEND_COOLDOWN_MS
         } else if (!emailVerificationSent) {
             resendCooldownUntilMs = 0L
@@ -163,7 +164,7 @@ fun AuthGateScreen(
             return
         }
         if (password != passwordConfirm) {
-            localValidationError = "비밀번호 확인이 일치하지 않습니다."
+            localValidationError = "비밀번호 확인이 일치하지 않아요."
             return
         }
         localValidationError = null
@@ -467,7 +468,7 @@ fun AuthGateScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "인증 메일을 확인해 주세요. 링크를 누른 뒤 인증 확인을 눌러 주세요.",
+                            text = AuthInputValidation.verificationPanelMessage(verificationMailSent),
                             color = palette.textSecondary,
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
@@ -478,10 +479,14 @@ fun AuthGateScreen(
                                     resendCooldownUntilMs = System.currentTimeMillis() + EMAIL_RESEND_COOLDOWN_MS
                                     onResendEmailVerification()
                                 },
-                                enabled = !isLoading && resendCooldownSeconds == 0,
+                                enabled = AuthInputValidation.canSendVerificationMail(
+                                    mailSent = verificationMailSent,
+                                    cooldownSeconds = resendCooldownSeconds,
+                                    isLoading = isLoading,
+                                ),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text(if (resendCooldownSeconds > 0) "${resendCooldownSeconds}초 후 재전송" else "인증 메일 재전송")
+                                Text(AuthInputValidation.resendButtonLabel(verificationMailSent, resendCooldownSeconds))
                             }
                             Button(
                                 onClick = {
@@ -507,7 +512,6 @@ fun AuthGateScreen(
                                 resendCooldownSeconds = 0
                                 localValidationError = null
                             },
-                            enabled = !isLoading,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("인증 취소 · 다른 계정으로 로그인")

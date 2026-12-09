@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
             val authError by viewModel.authError.collectAsState()
             val authInfoMessage by viewModel.authInfoMessage.collectAsState()
             val emailVerificationSent by viewModel.emailVerificationSent.collectAsState()
+            val verificationMailSent by viewModel.verificationMailSent.collectAsState()
             val myFriendCode by viewModel.myFriendCode.collectAsState()
             val myUsername by viewModel.myUsername.collectAsState()
             val leaderboardEntries by viewModel.leaderboardEntries.collectAsState()
@@ -220,6 +221,7 @@ class MainActivity : ComponentActivity() {
                                 errorMessage = authError,
                                 infoMessage = authInfoMessage,
                                 emailVerificationSent = emailVerificationSent,
+                                verificationMailSent = verificationMailSent,
                                 initialLoginId = viewModel.savedLoginId,
                                 initialKeepLoggedIn = viewModel.initialKeepLoggedIn,
                                 onGoogleSignIn = { keep -> viewModel.signInWithGoogle(this@MainActivity, keep) },

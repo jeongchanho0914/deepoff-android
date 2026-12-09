@@ -58,6 +58,7 @@ import pony.tothemoon.feature.timer.service.LockController
 import pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
 import pony.tothemoon.focusguard.auth.AuthRepository
 import pony.tothemoon.focusguard.auth.AuthUser
+import pony.tothemoon.focusguard.auth.EmailNotVerifiedException
 import pony.tothemoon.focusguard.data.RemoteControlRepository
 import pony.tothemoon.focusguard.data.RemoteControlState
 import pony.tothemoon.focusguard.social.ActivityStatus
@@ -374,10 +375,15 @@ class MainViewModel @Inject constructor(
                         .takeIf { it.isNotBlank() && !it.contains("@") }
                         .orEmpty()
                     _myUsername.value = safeDisplayName
-                    _myFriendCode.value = leaderboardRepository.getCachedFriendCode(user.uid, user.displayName)
+                    _myFriendCode.value = leaderboardRepository.getCachedFriendCode(user.uid)
                     withContext(Dispatchers.IO) {
                         leaderboardRepository.ensureUserProfile(user.uid, user.displayName)
                             .onSuccess { code -> _myFriendCode.value = code }
+                        // The sign-up username could not be claimed: say so instead of leaving the user guessing.
+                        leaderboardRepository.usernameNotice.value?.let { notice ->
+                            _leaderboardStatus.value = notice
+                            _profileStatusMessage.value = notice
+                        }
                         val (loadedUsername, loadedPhoto) = leaderboardRepository.getMyProfileFields(user.uid)
                         _myUsername.value = loadedUsername
                             .takeIf { it.isNotBlank() && !it.contains("@") }
@@ -502,8 +508,13 @@ class MainViewModel @Inject constructor(
     private val _authInfoMessage = MutableStateFlow<String?>(null)
     val authInfoMessage: StateFlow<String?> = _authInfoMessage.asStateFlow()
 
+    /** A pending unverified account exists (also true after a restart). */
     private val _emailVerificationSent = MutableStateFlow(authRepository.hasUnverifiedEmailUser())
     val emailVerificationSent: StateFlow<Boolean> = _emailVerificationSent.asStateFlow()
+
+    /** A verification mail was actually sent in this session; false for an account that was never mailed. */
+    private val _verificationMailSent = MutableStateFlow(false)
+    val verificationMailSent: StateFlow<Boolean> = _verificationMailSent.asStateFlow()
 
     val savedLoginId: String
         get() = authRepository.getSavedLoginId()
@@ -534,10 +545,14 @@ class MainViewModel @Inject constructor(
             _authError.value = null
             _authInfoMessage.value = null
             authRepository.signInWithEmail(emailAddress, password, keepLoggedIn)
-                .onSuccess { _emailVerificationSent.value = false }
+                .onSuccess {
+                    _emailVerificationSent.value = false
+                    _verificationMailSent.value = false
+                }
                 .onFailure { err ->
-                    if (authRepository.hasUnverifiedEmailUser()) {
+                    if (err is EmailNotVerifiedException) {
                         _emailVerificationSent.value = true
+                        _verificationMailSent.value = true
                         _authInfoMessage.value = "인증 메일을 확인해 주세요. 링크를 누른 뒤 인증 확인을 눌러 주세요."
                     } else {
                         _authError.value = err.message ?: "로그인에 실패했습니다."
@@ -556,6 +571,7 @@ class MainViewModel @Inject constructor(
             authRepository.requestEmailVerificationSignUp(loginId, email, password, keepLoggedIn)
                 .onSuccess { msg ->
                     _emailVerificationSent.value = true
+                    _verificationMailSent.value = true
                     _authInfoMessage.value = msg
                 }
                 .onFailure { err -> _authError.value = err.message ?: "인증 메일 발송에 실패했습니다." }
@@ -569,8 +585,11 @@ class MainViewModel @Inject constructor(
             _authLoading.value = true
             _authError.value = null
             authRepository.resendEmailVerification()
-                .onSuccess { msg -> _authInfoMessage.value = msg }
-                .onFailure { err -> _authError.value = err.message ?: "인증 메일 재전송에 실패했습니다." }
+                .onSuccess { msg ->
+                    _verificationMailSent.value = true
+                    _authInfoMessage.value = msg
+                }
+                .onFailure { err -> _authError.value = err.message ?: "인증 메일 재전송에 실패했어요." }
             _authLoading.value = false
         }
     }
@@ -583,9 +602,10 @@ class MainViewModel @Inject constructor(
             authRepository.confirmEmailVerificationAndFinish(keepLoggedIn)
                 .onSuccess {
                     _emailVerificationSent.value = false
+                    _verificationMailSent.value = false
                     _authInfoMessage.value = null
                 }
-                .onFailure { err -> _authError.value = err.message ?: "이메일 인증 확인에 실패했습니다." }
+                .onFailure { err -> _authError.value = err.message ?: "이메일 인증 확인에 실패했어요." }
             _authLoading.value = false
         }
     }
@@ -761,6 +781,7 @@ class MainViewModel @Inject constructor(
         _authError.value = null
         _authInfoMessage.value = null
         _emailVerificationSent.value = false
+        _verificationMailSent.value = false
     }
 
     fun clearAuthError() {
@@ -795,7 +816,7 @@ class MainViewModel @Inject constructor(
             }
             val codeToSave = cleanCode.ifBlank {
                 _myFriendCode.value.ifBlank {
-                    leaderboardRepository.getCachedFriendCode(user.uid, cleanNick)
+                    leaderboardRepository.getCachedFriendCode(user.uid)
                 }
             }
             val socialRes = withContext(Dispatchers.IO) {

@@ -100,11 +100,33 @@ service cloud.firestore {
         usernameMatches(uid, data);
     }
 
+    // true when the directory doc at `path` does not belong to `uid` once the batch is applied.
+    function releasedAfter(path, uid) {
+      return !existsAfter(path) || getAfter(path).data.uid != uid;
+    }
+
+    // A changed or removed username must release the old usernames/{id} mapping in the same batch.
+    // A legacy username owned by someone else (no mapping of mine) can always be dropped.
     function usernameUnchangedOrOldMappingRemoved() {
       return !('username' in resource.data) ||
         (('username' in request.resource.data) &&
          resource.data.username == request.resource.data.username) ||
-        !existsAfter(/databases/$(database)/documents/usernames/$(resource.data.username));
+        releasedAfter(/databases/$(database)/documents/usernames/$(resource.data.username), request.auth.uid);
+    }
+
+    // A changed friend code must delete the old friendCodes/{code} doc in the same batch.
+    function friendCodeUnchangedOrOldCodeRemoved() {
+      return !('friendCode' in resource.data) ||
+        resource.data.friendCode == request.resource.data.friendCode ||
+        releasedAfter(/databases/$(database)/documents/friendCodes/$(resource.data.friendCode), request.auth.uid);
+    }
+
+    // Deleting the profile must also delete the directory docs it owns, so IDs and codes cannot be hoarded.
+    function directoriesReleasedOnDelete() {
+      return (!('username' in resource.data) ||
+              releasedAfter(/databases/$(database)/documents/usernames/$(resource.data.username), request.auth.uid)) &&
+        (!('friendCode' in resource.data) ||
+         releasedAfter(/databases/$(database)/documents/friendCodes/$(resource.data.friendCode), request.auth.uid));
     }
 
     function validPublicProfile(data, uid) {
@@ -176,10 +198,11 @@ service cloud.firestore {
       allow update: if isOwner(uid) &&
         request.resource.data.uid == resource.data.uid &&
         usernameUnchangedOrOldMappingRemoved() &&
+        friendCodeUnchangedOrOldCodeRemoved() &&
         validProfile(request.resource.data, uid) &&
         profileDirectoriesMatch(uid, request.resource.data);
 
-      allow delete: if isOwner(uid);
+      allow delete: if isOwner(uid) && directoriesReleasedOnDelete();
 
       match /friendRequests/{fromUid} {
         allow get, list: if isVerified() && (request.auth.uid == uid || request.auth.uid == fromUid);

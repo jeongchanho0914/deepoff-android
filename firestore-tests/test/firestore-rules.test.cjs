@@ -9,6 +9,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const {
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   serverTimestamp,
@@ -24,7 +25,8 @@ before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: 'demo-deepoff',
     firestore: {
-      rules: fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8'),
+      // RULES_FILE lets a mutation check run the same tests against a deliberately weakened copy.
+      rules: fs.readFileSync(process.env.RULES_FILE || path.join(__dirname, '../../firestore.rules'), 'utf8'),
     },
   });
 });
@@ -72,17 +74,55 @@ async function seed(entries) {
   });
 }
 
-it('이메일 인증이 안 된 사용자는 Firestore에 쓸 수 없다', async () => {
-  const db = userDb('unverified', false);
+
+function publicProfile(uid, friendCode) {
+  return { uid, nickname: uid, friendCode, updatedAt: Timestamp.now() };
+}
+
+// A consistent account: profile, public profile, friend code and (optionally) username mapping.
+async function seedAccount(uid, friendCode, username) {
+  await seed([
+    [`users/${uid}`, profile(uid, friendCode, username)],
+    [`publicProfiles/${uid}`, publicProfile(uid, friendCode)],
+    [`friendCodes/${friendCode}`, { uid, nickname: uid, updatedAt: Timestamp.now() }],
+    ...(username ? [[`usernames/${username}`, { uid, updatedAt: Timestamp.now() }]] : []),
+  ]);
+}
+
+// What the client writes when it switches a profile to another friend code.
+function switchFriendCodeBatch(db, uid, oldCode, newCode, { deleteOld }) {
   const batch = writeBatch(db);
-  batch.set(doc(db, 'users/unverified'), profile('unverified'));
-  batch.set(doc(db, 'publicProfiles/unverified'), {
-    uid: 'unverified', nickname: 'unverified', friendCode: 'ABCDEFGH', updatedAt: serverTimestamp(),
+  batch.set(doc(db, `users/${uid}`), { ...profile(uid, newCode), updatedAt: serverTimestamp() }, { merge: true });
+  batch.set(doc(db, `publicProfiles/${uid}`), {
+    uid, nickname: uid, friendCode: newCode, updatedAt: serverTimestamp(),
+  }, { merge: true });
+  batch.set(doc(db, `friendCodes/${newCode}`), { uid, nickname: uid, updatedAt: serverTimestamp() });
+  if (deleteOld) batch.delete(doc(db, `friendCodes/${oldCode}`));
+  return batch;
+}
+
+async function exists(pathName) {
+  let found;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    found = (await getDoc(doc(context.firestore(), pathName))).exists();
   });
-  batch.set(doc(db, 'friendCodes/ABCDEFGH'), {
-    uid: 'unverified', nickname: 'unverified', updatedAt: serverTimestamp(),
-  });
-  await assertFails(batch.commit());
+  return found;
+}
+
+it('이메일 인증이 안 된 사용자는 Firestore에 쓸 수 없다', async () => {
+  function registration(db, uid, code) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, `users/${uid}`), { ...profile(uid, code), updatedAt: serverTimestamp() });
+    batch.set(doc(db, `publicProfiles/${uid}`), {
+      uid, nickname: uid, friendCode: code, updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, `friendCodes/${code}`), { uid, nickname: uid, updatedAt: serverTimestamp() });
+    return batch;
+  }
+  // The same registration is accepted once the email is verified...
+  await assertSucceeds(registration(userDb('verified'), 'verified', 'JKLMNPQR').commit());
+  // ...and refused while it is not.
+  await assertFails(registration(userDb('unverified', false), 'unverified', 'ABCDEFGH').commit());
 });
 
 it('친구가 아닌 사용자는 다른 사람의 프로필을 읽을 수 없다', async () => {
@@ -137,23 +177,120 @@ it('사용자 이름 조회 결과에는 이메일이 없다', async () => {
 });
 
 it('사용자는 두 번째 사용자 이름이나 타인의 이름을 등록할 수 없다', async () => {
-  await seed([
-    ['users/alice', profile('alice', 'ABCDEFGH', 'alice1')],
-    ['publicProfiles/alice', { uid: 'alice', nickname: 'alice', friendCode: 'ABCDEFGH', updatedAt: Timestamp.now() }],
-    ['friendCodes/ABCDEFGH', { uid: 'alice', nickname: 'alice', updatedAt: Timestamp.now() }],
-    ['usernames/alice1', { uid: 'alice', updatedAt: Timestamp.now() }],
-    ['users/target', profile('target', 'JKLMNPQR', 'target1')],
-    ['publicProfiles/target', { uid: 'target', nickname: 'target', friendCode: 'JKLMNPQR', updatedAt: Timestamp.now() }],
-    ['friendCodes/JKLMNPQR', { uid: 'target', nickname: 'target', updatedAt: Timestamp.now() }],
-    ['usernames/target1', { uid: 'target', updatedAt: Timestamp.now() }],
-  ]);
+  await seedAccount('alice', 'ABCDEFGH', 'alice1');
+  await seedAccount('target', 'JKLMNPQR', 'target1');
   const aliceDb = userDb('alice');
-  await assertFails(setDoc(doc(aliceDb, 'usernames/alice2'), {
-    uid: 'alice', updatedAt: serverTimestamp(),
-  }));
-  await assertFails(setDoc(doc(aliceDb, 'usernames/claimed1'), {
-    uid: 'target', updatedAt: serverTimestamp(),
-  }));
+  function renameBatch(newName, { releaseOld }) {
+    const batch = writeBatch(aliceDb);
+    batch.set(doc(aliceDb, 'users/alice'), {
+      ...profile('alice', 'ABCDEFGH', newName), updatedAt: serverTimestamp(),
+    }, { merge: true });
+    batch.set(doc(aliceDb, `usernames/${newName}`), { uid: 'alice', updatedAt: serverTimestamp() });
+    if (releaseOld) batch.delete(doc(aliceDb, 'usernames/alice1'));
+    return batch;
+  }
+  // A bare second mapping, or someone else's uid, is refused.
+  await assertFails(setDoc(doc(aliceDb, 'usernames/alice2'), { uid: 'alice', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(aliceDb, 'usernames/claimed1'), { uid: 'target', updatedAt: serverTimestamp() }));
+  // Switching names while keeping the old mapping would hold two IDs at once.
+  await assertFails(renameBatch('alice2', { releaseOld: false }).commit());
+  // Renaming is fine when the old mapping goes in the same batch.
+  await assertSucceeds(renameBatch('alice2', { releaseOld: true }).commit());
+  // Taking over another user's existing name is refused.
+  await assertFails(setDoc(doc(aliceDb, 'usernames/target1'), { uid: 'alice', updatedAt: serverTimestamp() }));
+});
+
+it('다른 사용자와 겹치는 레거시 사용자 이름은 지우면 프로필 갱신이 허용된다', async () => {
+  // Legacy profile: users.username is "john" but usernames/john belongs to someone else.
+  await seedAccount('owner', 'JKLMNPQR', 'john');
+  await seed([
+    ['users/legacy', profile('legacy', 'ABCDEFGH', 'john')],
+    ['publicProfiles/legacy', publicProfile('legacy', 'ABCDEFGH')],
+    ['friendCodes/ABCDEFGH', { uid: 'legacy', nickname: 'legacy', updatedAt: Timestamp.now() }],
+  ]);
+  const db = userDb('legacy');
+  const base = {
+    nickname: 'legacy', todayFocusMinutes: 50, updatedAt: serverTimestamp(),
+  };
+  function ensureProfileBatch(extra) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users/legacy'), { ...base, ...extra }, { merge: true });
+    batch.set(doc(db, 'publicProfiles/legacy'), publicProfile('legacy', 'ABCDEFGH'), { merge: true });
+    batch.set(doc(db, 'friendCodes/ABCDEFGH'), { uid: 'legacy', nickname: 'legacy', updatedAt: serverTimestamp() }, { merge: true });
+    return batch;
+  }
+
+  // Keeping the colliding name makes every write fail: this is what the client must avoid.
+  await assertFails(ensureProfileBatch({}).commit());
+  // It cannot take over the owner's mapping either.
+  const claim = ensureProfileBatch({});
+  claim.set(doc(db, 'usernames/john'), { uid: 'legacy', updatedAt: serverTimestamp() });
+  await assertFails(claim.commit());
+
+  // (a) ensureUserProfile-shaped batch with the username deleted is accepted...
+  await assertSucceeds(ensureProfileBatch({ username: deleteField() }).commit());
+  // ...and the owner keeps the name.
+  assert.equal(await exists('usernames/john'), true);
+  // (b) the following syncFocusStats-shaped write (plain merge, no username) is accepted too.
+  const sync = writeBatch(db);
+  sync.set(doc(db, 'users/legacy'), { ...base, todayFocusMinutes: 60 }, { merge: true });
+  sync.set(doc(db, 'publicProfiles/legacy'), publicProfile('legacy', 'ABCDEFGH'), { merge: true });
+  sync.set(doc(db, 'friendCodes/ABCDEFGH'), { uid: 'legacy', nickname: 'legacy', updatedAt: serverTimestamp() }, { merge: true });
+  await assertSucceeds(sync.commit());
+});
+
+it('프로필을 지우고 다시 만들어도 이전 사용자 이름을 계속 가질 수 없다', async () => {
+  await seedAccount('alice', 'ABCDEFGH', 'alice1');
+  const db = userDb('alice');
+  // Deleting only the profile would leave usernames/alice1 behind, so a re-registration could add a second ID.
+  await assertFails(deleteDoc(doc(db, 'users/alice')));
+  // Releasing the friend code but leaving the username mapping is refused on its own.
+  const leaveName = writeBatch(db);
+  leaveName.delete(doc(db, 'users/alice'));
+  leaveName.delete(doc(db, 'publicProfiles/alice'));
+  leaveName.delete(doc(db, 'friendCodes/ABCDEFGH'));
+  await assertFails(leaveName.commit());
+  // Deleting the profile together with its directory docs is allowed...
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'users/alice'));
+  batch.delete(doc(db, 'publicProfiles/alice'));
+  batch.delete(doc(db, 'friendCodes/ABCDEFGH'));
+  batch.delete(doc(db, 'usernames/alice1'));
+  await assertSucceeds(batch.commit());
+  assert.equal(await exists('usernames/alice1'), false);
+  // ...and the name is free for someone else.
+  const bobDb = userDb('bob');
+  const claim = writeBatch(bobDb);
+  claim.set(doc(bobDb, 'users/bob'), { ...profile('bob', 'JKLMNPQR', 'alice1'), updatedAt: serverTimestamp() });
+  claim.set(doc(bobDb, 'publicProfiles/bob'), { uid: 'bob', nickname: 'bob', friendCode: 'JKLMNPQR', updatedAt: serverTimestamp() });
+  claim.set(doc(bobDb, 'friendCodes/JKLMNPQR'), { uid: 'bob', nickname: 'bob', updatedAt: serverTimestamp() });
+  claim.set(doc(bobDb, 'usernames/alice1'), { uid: 'bob', updatedAt: serverTimestamp() });
+  await assertSucceeds(claim.commit());
+});
+
+it('프로필을 지울 때 친구 코드 문서를 남겨 둘 수 없다', async () => {
+  // No username here, so only the friend-code check can refuse the first delete.
+  await seedAccount('alice', 'ABCDEFGH');
+  const db = userDb('alice');
+  const leaveCode = writeBatch(db);
+  leaveCode.delete(doc(db, 'users/alice'));
+  leaveCode.delete(doc(db, 'publicProfiles/alice'));
+  await assertFails(leaveCode.commit());
+  const releaseCode = writeBatch(db);
+  releaseCode.delete(doc(db, 'users/alice'));
+  releaseCode.delete(doc(db, 'publicProfiles/alice'));
+  releaseCode.delete(doc(db, 'friendCodes/ABCDEFGH'));
+  await assertSucceeds(releaseCode.commit());
+});
+
+it('친구 코드를 바꾸면 이전 코드 문서도 함께 지워야 한다', async () => {
+  await seedAccount('alice', 'ABCDEFGH');
+  const db = userDb('alice');
+  // Switching codes while keeping the old code doc would let one user hoard codes.
+  await assertFails(switchFriendCodeBatch(db, 'alice', 'ABCDEFGH', 'JKLMNPQR', { deleteOld: false }).commit());
+  await assertSucceeds(switchFriendCodeBatch(db, 'alice', 'ABCDEFGH', 'JKLMNPQR', { deleteOld: true }).commit());
+  assert.equal(await exists('friendCodes/ABCDEFGH'), false);
+  assert.equal(await exists('friendCodes/JKLMNPQR'), true);
 });
 
 it('인증된 사용자는 자기 프로필과 사용자 이름을 한 배치로 등록할 수 있다', async () => {
@@ -176,20 +313,18 @@ it('인증된 사용자는 자기 프로필과 사용자 이름을 한 배치로
 });
 
 it('짧거나 모호한 친구 코드는 등록할 수 없다', async () => {
-  await seed([
-    ['users/target', profile('target', 'TARGET88')],
-    ['publicProfiles/target', { uid: 'target', nickname: 'target', friendCode: 'TARGET88', updatedAt: Timestamp.now() }],
-    ['friendCodes/TARGET88', { uid: 'target', nickname: 'target', updatedAt: Timestamp.now() }],
-  ]);
-  const attackerDb = userDb('attacker');
-  await assertFails(setDoc(doc(attackerDb, 'friendCodes/TARGET88'), {
-    uid: 'attacker', nickname: 'attacker', updatedAt: serverTimestamp(),
-  }));
-  await assertFails(setDoc(doc(attackerDb, 'friendCodes/ABCI2345'), {
-    uid: 'attacker', nickname: 'attacker', updatedAt: serverTimestamp(),
-  }));
-  await assertFails(setDoc(doc(attackerDb, 'friendCodes/ABCD'), {
-    uid: 'attacker', nickname: 'attacker', updatedAt: serverTimestamp(),
+  await seedAccount('alice', 'ABCDEFGH');
+  const db = userDb('alice');
+  // A well-formed code is accepted first, so every refusal below is caused by the code itself.
+  await assertSucceeds(switchFriendCodeBatch(db, 'alice', 'ABCDEFGH', 'ABCJ2345', { deleteOld: true }).commit());
+  const badCodes = ['ABCI2345', 'ABCO2345', 'ABC0EFGH', 'ABC1EFGH', 'ABCD', 'ABCDEFGHJ', 'abcjk234'];
+  let current = 'ABCJ2345';
+  for (const code of badCodes) {
+    await assertFails(switchFriendCodeBatch(db, 'alice', current, code, { deleteOld: true }).commit());
+  }
+  // The bare doc is refused as well, even for a user whose profile already holds that code.
+  await assertFails(setDoc(doc(db, 'friendCodes/ABCI2345'), {
+    uid: 'alice', nickname: 'alice', updatedAt: serverTimestamp(),
   }));
 });
 
@@ -206,10 +341,11 @@ it('친구 요청 생성 시간을 위조할 수 없다', async () => {
 });
 
 it('기존 친구 요청 수락 배치는 계속 허용된다', async () => {
-  await seed([[
-    'users/bob/friendRequests/alice',
-    { fromUid: 'alice', createdAt: Timestamp.now() },
-  ]]);
+  // Both sides had sent a request; the real client deletes both when it accepts.
+  await seed([
+    ['users/bob/friendRequests/alice', { fromUid: 'alice', createdAt: Timestamp.now() }],
+    ['users/alice/friendRequests/bob', { fromUid: 'bob', createdAt: Timestamp.now() }],
+  ]);
   const db = userDb('bob');
   const batch = writeBatch(db);
   batch.set(doc(db, 'users/bob/friends/alice'), {
@@ -219,16 +355,29 @@ it('기존 친구 요청 수락 배치는 계속 허용된다', async () => {
     friendUid: 'bob', nickname: 'bob', addedAt: serverTimestamp(),
   });
   batch.delete(doc(db, 'users/bob/friendRequests/alice'));
+  batch.delete(doc(db, 'users/alice/friendRequests/bob'));
   await assertSucceeds(batch.commit());
 });
 
 it('프로필 문서에는 앱 이름 필드를 쓸 수 없다', async () => {
-  await seed([['users/alice', profile('alice')]]);
+  await seedAccount('alice', 'ABCDEFGH');
   const db = userDb('alice');
+  // An ordinary update is accepted, so the refusals below are caused by the app-name fields only.
+  await assertSucceeds(updateDoc(doc(db, 'users/alice'), { todayFocusMinutes: 45, updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(db, 'users/alice'), {
-    currentAppName: 'Chrome', updatedAt: serverTimestamp(),
+    todayFocusMinutes: 46, currentAppName: 'Chrome', updatedAt: serverTimestamp(),
   }));
   await assertFails(updateDoc(doc(db, 'users/alice'), {
-    topApps: ['Chrome:60'], updatedAt: serverTimestamp(),
+    todayFocusMinutes: 46, topApps: ['Chrome:60'], updatedAt: serverTimestamp(),
   }));
+
+  // A document that still carries the old fields can only be rewritten by deleting them.
+  await seed([['users/alice', { ...profile('alice', 'ABCDEFGH'), currentAppName: 'Chrome', topApps: ['Chrome:60'] }]]);
+  await assertFails(updateDoc(doc(db, 'users/alice'), { todayFocusMinutes: 47, updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(doc(db, 'users/alice'), {
+    todayFocusMinutes: 47, currentAppName: deleteField(), topApps: deleteField(), updatedAt: serverTimestamp(),
+  }));
+  const after = (await assertSucceeds(getDoc(doc(db, 'users/alice')))).data();
+  assert.equal('currentAppName' in after, false);
+  assert.equal('topApps' in after, false);
 });

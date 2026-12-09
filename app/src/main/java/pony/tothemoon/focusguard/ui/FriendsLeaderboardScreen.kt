@@ -81,6 +81,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import pony.tothemoon.focusguard.social.ActivityStatus
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 
@@ -554,8 +555,9 @@ private fun LiveStatusBadge(
             bgColor = palette.accentSoft
             dotColor = palette.accent
         }
-        entry.currentAppName.isNotBlank() -> {
-            label = "${entry.currentAppName} 사용 중"
+        entry.activityStatus != ActivityStatus.IDLE -> {
+            // Only the privacy-safe category is shared; friends never see app names.
+            label = ActivityStatus.toKoreanLabel(entry.activityStatus)
             textColor = skyBlue
             bgColor = skyBlue.copy(alpha = 0.15f)
             dotColor = skyBlue
@@ -874,15 +876,6 @@ private fun FriendDetailDialog(
     onRequestRemove: () -> Unit,
 ) {
     val palette = LocalDeepOffPalette.current
-    val parsedTopApps = remember(entry.topApps) {
-        entry.topApps.mapNotNull { raw ->
-            if (!raw.contains(":")) return@mapNotNull null
-            val appName = raw.substringBeforeLast(":").trim()
-            val minutes = raw.substringAfterLast(":").trim().toIntOrNull() ?: 0
-            if (appName.isBlank() || minutes <= 0) null else CompactAppUsageItem(appName, minutes)
-        }.take(3)
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -979,16 +972,6 @@ private fun FriendDetailDialog(
                         dailyUsageMinutes = entry.dailyUsageMinutes,
                         dailyFocusMinutes = entry.dailyFocusMinutes,
                     )
-
-                    // 오늘 많이 쓴 앱 TOP 3 (데이터가 있을 때만 표시)
-                    if (parsedTopApps.isNotEmpty()) {
-                        TopAppsCompactList(
-                            items = parsedTopApps,
-                            title = "오늘 많이 쓴 앱",
-                            initialLimit = 3,
-                            allowExpand = false,
-                        )
-                    }
 
                     // Footer: 친구 삭제 버튼
                     if (!entry.isMe) {
