@@ -1,13 +1,27 @@
-# Testing
+# Testing / 테스트 안내
 
-The stability feature spec is `docs/specs/stability.feature`. Each scenario maps to a JVM JUnit test with the same function name in `app/src/test/java/pony/tothemoon/core/safety/LockSafetyDecisionsTest.kt`. The time-engine feature spec is `docs/specs/time-engine.feature`. Its scenarios map to `ElapsedCheckpointRemainingTest` (reboot and clock math), `ReservationPriorityTest` (late alarms and lock priority) and `EmergencyUnlockWaitTest` (the emergency wait state machine and early-unlock history), all JVM JUnit tests under `app/src/test/java/pony/tothemoon/`. The emergency button, the reboot behaviour and the late alarm on a real device are verified by the mission checker on its emulator.
+## Spec-to-test convention
 
-Android service code delegates policy decisions to these pure helpers so behavior can be covered without starting a device service in local unit tests.
+Each Gherkin scenario in `docs/specs/<node>.feature` maps to one test with the same title: a JVM JUnit function name in backticks, or a Firestore rules `it("...")`. The stability spec is `docs/specs/stability.feature` (tests in `app/src/test/java/pony/tothemoon/core/safety/LockSafetyDecisionsTest.kt`). Android service code delegates policy decisions to pure helpers so behavior can be covered without starting a device service in local unit tests.
 
-Run the mission unit tests and Kotlin compilation from the repository root using the Gradle wrapper available in your environment and an `ANDROID_HOME` value for your Android SDK:
+The time-engine feature spec is `docs/specs/time-engine.feature`. Its scenarios map to `ElapsedCheckpointRemainingTest` (reboot and clock math), `ReservationPriorityTest` (late alarms and lock priority) and `EmergencyUnlockWaitTest` (the emergency wait state machine and early-unlock history), all JVM JUnit tests under `app/src/test/java/pony/tothemoon/`. The emergency button, the reboot behaviour and the late alarm on a real device are verified by the mission checker on its emulator.
+
+## Firestore 규칙
+
+규칙 변경과 프로필 경로 변경은 로컬 Firestore 에뮬레이터에서 검증합니다.
+
+```sh
+npx firebase-tools@latest emulators:exec --only firestore --project demo-deepoff "npm test --prefix firestore-tests"
+```
+
+에뮬레이터 테스트는 `docs/specs/security.feature`의 규칙 시나리오(JUnit은 `security-android.feature`)를 같은 제목의 테스트로 실행합니다. 규칙을 약하게 만든 복사본으로 돌리는 방법은 `firestore-tests/README.md`를 보세요.
+
+## Android 단위 테스트
+
+프로필 동기화 payload, 친구 코드 형식, 사용자 이름 선점 정책, 인증 입력 검증은 JVM 단위 테스트로 확인합니다. Run the unit tests and Kotlin compilation from the repository root using the Gradle wrapper available in your environment and an `ANDROID_HOME` value for your Android SDK:
 
 ```text
 <gradle-wrapper> -p . --no-daemon -q :app:testDebugUnitTest :app:compileDebugKotlin
 ```
 
-For a stability node check, also run the mission verify-gates command against the feature spec. Device-only screen-off and incoming-call checks are performed by the mission verifier on its emulator. The mission supplies its shared wrapper and exact local SDK path to each worker.
+For a stability node check, also run the mission verify-gates command against the feature spec. Device-only screen-off and incoming-call checks are performed by the mission verifier on its emulator.
