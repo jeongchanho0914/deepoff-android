@@ -17,6 +17,9 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.EmergencyUnlockPolicy
+import pony.tothemoon.core.safety.EmergencyUnlockState
+import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.core.safety.ForegroundServiceStartSafety
 import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.focusguard.MainActivity
@@ -69,7 +72,47 @@ class LockController @Inject constructor(
             completeLock(timerInfo, recordUsage = true)
             return
         }
-        startLock(timerInfo)
+        // 재부팅 직후 첫 복원에서 새 부팅 기준으로 다시 고정해, 이후 시계 변경이 잠금을 끝내지 못하게 한다.
+        startLock(timerPreference.checkpointActiveTimer() ?: timerInfo)
+    }
+
+    /**
+     * 진행 중인 모든 잠금(폰/앱 잠금, 바보폰, 차단 설정 잠금, 비상 해제 대기)의 남은 시간을
+     * 단조 시계 기준으로 저장한다. 재부팅 후에는 이 값에서 실제 경과 시간만 뺀다.
+     */
+    suspend fun checkpointActiveLocks() {
+        timerPreference.checkpointActiveTimer()
+        appSettingPreference.checkpointProtectionLocks()
+    }
+
+    /** 비상 해제 대기를 시작한다. 이미 대기 중이면 처음 마감 시각을 그대로 유지한다. */
+    suspend fun beginEmergencyWait(): TimerInfo? = timerPreference.updateEmergencyWait { existing ->
+        EmergencyUnlockPolicy.begin(
+            existing,
+            System.currentTimeMillis(),
+            android.os.SystemClock.elapsedRealtime(),
+            BootSession.currentBootCount,
+        )
+    }
+
+    suspend fun cancelEmergencyWait(): TimerInfo? =
+        timerPreference.updateEmergencyWait { EmergencyUnlockPolicy.cancel() }
+
+    /**
+     * 대기가 끝난 비상 해제를 완료한다. 대기가 끝나기 전에는 아무것도 해제하지 않고 false를 돌려준다.
+     * 해제한 세션은 일찍 끝난 기록(깨진 세션)으로 남는다.
+     */
+    suspend fun completeEmergencyUnlock(): Boolean {
+        val timer = timerPreference.activeTimerFlow.first() ?: return false
+        val state = EmergencyUnlockPolicy.stateOf(
+            timer.emergencyWait,
+            System.currentTimeMillis(),
+            android.os.SystemClock.elapsedRealtime(),
+            BootSession.currentBootCount,
+        )
+        if (state != EmergencyUnlockState.Ready) return false
+        completeLock(timer, recordUsage = true, endedEarly = true)
+        return true
     }
 
     /**
@@ -100,7 +143,11 @@ class LockController @Inject constructor(
         DeepOffWidgetProvider.updateAllWidgets(context)
     }
 
-    suspend fun completeLock(timerInfo: TimerInfo? = null, recordUsage: Boolean = true) {
+    suspend fun completeLock(
+        timerInfo: TimerInfo? = null,
+        recordUsage: Boolean = true,
+        endedEarly: Boolean = false,
+    ) {
         val target = timerInfo ?: timerPreference.activeTimerFlow.first()
         timerPreference.saveActiveTimer(null)
         context.stopService(Intent(context, LockScreenService::class.java))
@@ -112,6 +159,7 @@ class LockController @Inject constructor(
                     endAt = System.currentTimeMillis(),
                     blackApps = json.encodeToString(target.blockedApps),
                     lockTrigger = target.lockTrigger.name,
+                    endedEarly = endedEarly,
                 ),
             )
         }

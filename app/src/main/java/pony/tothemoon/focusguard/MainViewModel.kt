@@ -1283,9 +1283,10 @@ class MainViewModel @Inject constructor(
     }
 
     private fun computeStreakDays(usages: List<LockUsageEntity>): Int {
-        if (usages.isEmpty()) return 0
+        val completed = pony.tothemoon.core.database.SessionHistory.streakEligible(usages)
+        if (completed.isEmpty()) return 0
         val zone = ZoneId.systemDefault()
-        val dates = usages.map { Instant.ofEpochMilli(it.startAt).atZone(zone).toLocalDate() }.toSet()
+        val dates = completed.map { Instant.ofEpochMilli(it.startAt).atZone(zone).toLocalDate() }.toSet()
         var streak = 0
         var cursor = LocalDate.now()
         while (cursor in dates) {

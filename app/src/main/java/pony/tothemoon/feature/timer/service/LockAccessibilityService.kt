@@ -110,6 +110,7 @@ class LockAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
             when (intent?.action) {
                 android.content.Intent.ACTION_SCREEN_OFF -> {
+                    saveLockCheckpoints()
                     shadeDismissJob?.cancel()
                     grayscaleRestoreJob?.cancel()
                     grayscaleWatchJob?.cancel()
@@ -151,8 +152,17 @@ class LockAccessibilityService : AccessibilityService() {
                     FocusNudgeNotifier.isDumbPhoneOrPhoneLockActive =
                         phoneLocked || cur.settings.isDumbPhoneActive()
                     FocusNudgeNotifier.maybeSendPeriodicNudge(this@LockAccessibilityService)
+                    saveLockCheckpoints()
                 }
+                android.content.Intent.ACTION_SHUTDOWN -> saveLockCheckpoints()
             }
+        }
+    }
+
+    /** 남은 잠금 시간을 단조 시계 기준으로 저장한다 (화면 꺼짐·종료·1분마다). 재부팅 계산의 기준이 된다. */
+    private fun saveLockCheckpoints() {
+        scope.launch(Dispatchers.IO) {
+            runCatching { lockController.checkpointActiveLocks() }
         }
     }
 
@@ -175,6 +185,7 @@ class LockAccessibilityService : AccessibilityService() {
                     addAction(android.content.Intent.ACTION_SCREEN_OFF)
                     addAction(android.content.Intent.ACTION_SCREEN_ON)
                     addAction(android.content.Intent.ACTION_TIME_TICK)
+                    addAction(android.content.Intent.ACTION_SHUTDOWN)
                 },
                 androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
             )
