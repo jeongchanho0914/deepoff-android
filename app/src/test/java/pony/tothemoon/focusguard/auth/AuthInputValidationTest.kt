@@ -1,6 +1,8 @@
 package pony.tothemoon.focusguard.auth
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,8 +14,15 @@ class AuthInputValidationTest {
     }
 
     @Test
-    fun `로그인은 이메일 주소로 진행하고 사용자 이름을 이메일로 조회하지 않는다`() {
-        assertFalse(AuthInputValidation.isValidEmail("some_handle"))
-        assertTrue(AuthInputValidation.isValidEmail("person@example.com"))
+    fun `로그인 입력은 이메일만 허용한다`() {
+        assertNull(AuthInputValidation.normalizeEmailLoginAddress("some_handle"))
+        assertEquals("person@example.com", AuthInputValidation.normalizeEmailLoginAddress(" Person@Example.com "))
+    }
+
+    @Test
+    fun `인증 대기 중 로그인 자격 증명은 바꿀 수 있다`() {
+        assertTrue(AuthInputValidation.canEditLoginCredentials(isSignUpMode = false, emailVerificationSent = true))
+        assertFalse(AuthInputValidation.canEditLoginCredentials(isSignUpMode = true, emailVerificationSent = true))
+        assertTrue(AuthInputValidation.canEditLoginCredentials(isSignUpMode = true, emailVerificationSent = false))
     }
 }

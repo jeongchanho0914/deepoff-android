@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
                                 onRequestEmailVerification = { id, email, pw, keep -> viewModel.requestEmailVerificationSignUp(id, email, pw, keep) },
                                 onResendEmailVerification = { viewModel.resendEmailVerification() },
                                 onConfirmEmailVerification = { keep -> viewModel.confirmEmailVerificationAndFinish(keep) },
+                                onCancelEmailVerification = { viewModel.signOut() },
                                 onPasswordReset = { idOrEmail -> viewModel.sendPasswordReset(idOrEmail) },
                                 onClearError = { viewModel.clearAuthError() },
                             )

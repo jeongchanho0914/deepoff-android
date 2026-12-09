@@ -18,6 +18,7 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,8 +96,8 @@ class AuthRepository @Inject constructor(
     ): Result<AuthUser> {
         val auth = firebaseAuth
             ?: return Result.failure(IllegalStateException("Firebase 인증이 초기화되지 않았습니다."))
-        val email = emailAddress.trim().lowercase(Locale.US)
-        if (!AuthInputValidation.isValidEmail(email) || password.isBlank()) {
+        val email = AuthInputValidation.normalizeEmailLoginAddress(emailAddress)
+        if (email == null || password.isBlank()) {
             return Result.failure(IllegalArgumentException("이메일 주소와 비밀번호를 입력해 주세요."))
         }
         return runCatching {
@@ -139,7 +140,19 @@ class AuthRepository @Inject constructor(
             return Result.failure(IllegalArgumentException("비밀번호는 8자 이상이어야 합니다."))
         }
 
+        val firestore = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+            ?: return Result.failure(IllegalStateException("Firebase 데이터베이스를 초기화할 수 없습니다."))
+
         return runCatching {
+            val usernameSnapshot = runCatching {
+                firestore.collection("usernames").document(normId).get().await()
+            }.getOrElse { error ->
+                throw IllegalStateException("사용자 이름을 확인할 수 없습니다. 잠시 뒤 다시 시도해 주세요.", error)
+            }
+            if (usernameSnapshot.exists()) {
+                throw IllegalArgumentException("이미 사용 중인 사용자 이름입니다. 다른 이름을 입력해 주세요.")
+            }
+
             setKeepLoggedInEnabled(keepLoggedIn)
             val user = try {
                 val created = auth.createUserWithEmailAndPassword(trimmedEmail, password).await()

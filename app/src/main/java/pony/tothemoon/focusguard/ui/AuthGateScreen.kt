@@ -92,6 +92,7 @@ fun AuthGateScreen(
     onRequestEmailVerification: (loginId: String, email: String, password: String, keepLoggedIn: Boolean) -> Unit,
     onResendEmailVerification: () -> Unit,
     onConfirmEmailVerification: (keepLoggedIn: Boolean) -> Unit,
+    onCancelEmailVerification: () -> Unit,
     onPasswordReset: (identifierOrEmail: String) -> Unit,
     onClearError: () -> Unit,
 ) {
@@ -120,8 +121,8 @@ fun AuthGateScreen(
         }
     }
 
-    LaunchedEffect(emailVerificationSent) {
-        if (emailVerificationSent && resendCooldownUntilMs == 0L) {
+    LaunchedEffect(emailVerificationSent, infoMessage) {
+        if (emailVerificationSent && !infoMessage.isNullOrBlank() && resendCooldownUntilMs == 0L) {
             resendCooldownUntilMs = System.currentTimeMillis() + EMAIL_RESEND_COOLDOWN_MS
         } else if (!emailVerificationSent) {
             resendCooldownUntilMs = 0L
@@ -132,7 +133,8 @@ fun AuthGateScreen(
 
     fun submitLogin() {
         focusManager.clearFocus()
-        if (!AuthInputValidation.isValidEmail(loginId)) {
+        val emailLoginAddress = AuthInputValidation.normalizeEmailLoginAddress(loginId)
+        if (emailLoginAddress == null) {
             localValidationError = "가입 시 사용한 이메일 주소를 입력해 주세요."
             return
         }
@@ -141,7 +143,7 @@ fun AuthGateScreen(
             return
         }
         localValidationError = null
-        onSignIn(loginId.trim(), password, keepLoggedIn)
+        onSignIn(emailLoginAddress, password, keepLoggedIn)
     }
 
     fun submitRequestEmailVerification() {
@@ -346,7 +348,7 @@ fun AuthGateScreen(
                         localValidationError = null
                         onClearError()
                     },
-                    enabled = !isLoading && !emailVerificationSent,
+                    enabled = !isLoading && AuthInputValidation.canEditLoginCredentials(isSignUpMode, emailVerificationSent),
                     singleLine = true,
                     placeholder = {
                         Text(if (isSignUpMode) "사용자 이름 (영문·숫자·_·- 4~16자)" else "이메일 주소")
@@ -371,7 +373,7 @@ fun AuthGateScreen(
                         localValidationError = null
                         onClearError()
                     },
-                    enabled = !isLoading && !emailVerificationSent,
+                    enabled = !isLoading && AuthInputValidation.canEditLoginCredentials(isSignUpMode, emailVerificationSent),
                     singleLine = true,
                     placeholder = { Text(if (isSignUpMode) "비밀번호 (8자 이상)" else "비밀번호") },
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -492,6 +494,23 @@ fun AuthGateScreen(
                             ) {
                                 Text("인증 확인")
                             }
+                        }
+                        TextButton(
+                            onClick = {
+                                onCancelEmailVerification()
+                                isSignUpMode = false
+                                loginId = ""
+                                email = ""
+                                password = ""
+                                passwordConfirm = ""
+                                resendCooldownUntilMs = 0L
+                                resendCooldownSeconds = 0
+                                localValidationError = null
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("인증 취소 · 다른 계정으로 로그인")
                         }
                     }
                 }
