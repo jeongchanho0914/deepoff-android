@@ -26,6 +26,12 @@ import pony.tothemoon.core.model.TimerInfo
 import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.core.safety.EmergencyWait
 import pony.tothemoon.focusguard.core.time.ElapsedCheckpoint
+import pony.tothemoon.focusguard.ui.theme.HomeCardShape
+import pony.tothemoon.focusguard.ui.theme.PaletteId
+import pony.tothemoon.focusguard.ui.theme.StoredThemeSettings
+import pony.tothemoon.focusguard.ui.theme.ThemeMode
+import pony.tothemoon.focusguard.ui.theme.ThemeSettings
+import pony.tothemoon.focusguard.ui.theme.ThemeSettingsCodec
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -253,6 +259,10 @@ class AppSettingPreference @Inject constructor(
         val FULL_SCREEN_GRAYSCALE_ENABLED = booleanPreferencesKey("full_screen_grayscale_enabled")
         val USER_ENABLE_DUMB_PHONE = booleanPreferencesKey("user_enable_dumb_phone")
         val DARK_THEME_ENABLED = booleanPreferencesKey("dark_theme_enabled")
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HOME_CARD_SHAPE = intPreferencesKey("home_card_shape")
+        val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val LAST_SEEN_WHATS_NEW_VERSION = intPreferencesKey("last_seen_whats_new_version")
     }
 
@@ -339,7 +349,35 @@ class AppSettingPreference @Inject constructor(
     }
 
     suspend fun setDarkThemeEnabled(enabled: Boolean) {
-        context.appSettingDataStore.edit { it[Keys.DARK_THEME_ENABLED] = enabled }
+        context.appSettingDataStore.edit {
+            it[Keys.DARK_THEME_ENABLED] = enabled
+            // The old switch now sets an explicit mode in the redesign's theme settings.
+            it[Keys.THEME_MODE] = (if (enabled) ThemeMode.DARK else ThemeMode.LIGHT).key
+        }
+    }
+
+    /** 설정 › 화면: palette, mode (system/dark/light), home card shape, reduce transparency. */
+    val themeSettingsFlow: Flow<ThemeSettings> =
+        context.appSettingDataStore.data.map { prefs ->
+            ThemeSettingsCodec.decode(
+                StoredThemeSettings(
+                    palette = prefs[Keys.THEME_PALETTE],
+                    mode = prefs[Keys.THEME_MODE],
+                    homeCardShape = prefs[Keys.HOME_CARD_SHAPE],
+                    reduceTransparency = prefs[Keys.REDUCE_TRANSPARENCY],
+                    legacyDarkTheme = prefs[Keys.DARK_THEME_ENABLED],
+                ),
+            )
+        }
+
+    suspend fun setThemeSettings(settings: ThemeSettings) {
+        val stored = ThemeSettingsCodec.encode(settings)
+        context.appSettingDataStore.edit {
+            it[Keys.THEME_PALETTE] = stored.palette ?: PaletteId.VERMILLION.key
+            it[Keys.THEME_MODE] = stored.mode ?: ThemeMode.SYSTEM.key
+            it[Keys.HOME_CARD_SHAPE] = stored.homeCardShape ?: HomeCardShape.BAR.number
+            it[Keys.REDUCE_TRANSPARENCY] = stored.reduceTransparency ?: false
+        }
     }
 
     suspend fun setLastSeenWhatsNewVersion(version: Int) {

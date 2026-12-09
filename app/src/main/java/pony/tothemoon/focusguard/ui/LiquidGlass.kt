@@ -36,6 +36,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import pony.tothemoon.focusguard.ui.theme.GlassBackdrop
+import pony.tothemoon.focusguard.ui.theme.glass
+import pony.tothemoon.focusguard.ui.theme.glassStyle
+
+/*
+ * Retired: the pre-redesign "liquid glass" API, kept as thin adapters over the design system
+ * (`ui/theme/Glass.kt`: GlassBackdrop, GlassSurface, Modifier.glass) so existing screens keep
+ * compiling and already draw the new glass. New code uses `ui/theme` and `ui/components` directly.
+ */
 
 /** 호환성 유지용 경량 더미 백드롭 */
 @Stable
@@ -54,13 +63,7 @@ fun LiquidGlassBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val palette = LocalDeepOffPalette.current
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.canvas),
-        content = content,
-    )
+    GlassBackdrop(modifier = modifier.fillMaxSize(), content = content)
 }
 
 @Composable
@@ -76,11 +79,9 @@ fun LiquidGlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val palette = LocalDeepOffPalette.current
     val shape = RoundedCornerShape(cornerRadius)
     val baseMod = modifier
-        .clip(shape)
-        .background(palette.surface)
+        .glass(glassStyle(), shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
 
     Box(modifier = baseMod, content = content)
@@ -95,7 +96,6 @@ fun SlidingLiquidGlassDroplet(
     @Suppress("UNUSED_PARAMETER") customBackdrop: LayerBackdrop? = null,
     @Suppress("UNUSED_PARAMETER") useContentBackdrop: Boolean = false,
 ) {
-    val palette = LocalDeepOffPalette.current
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
@@ -103,8 +103,7 @@ fun SlidingLiquidGlassDroplet(
                 scaleX = bounceScale
                 scaleY = bounceScale
             }
-            .clip(shape)
-            .background(palette.surfaceElevated),
+            .glass(glassStyle(raised = true), shape, shadow = false),
     )
 }
 
@@ -132,8 +131,7 @@ fun LiquidGlassPill(
             scaleX = pressScale
             scaleY = pressScale
         }
-        .clip(shape)
-        .background(if (active) palette.accent else palette.surfaceElevated)
+        .then(if (active) Modifier.clip(shape).background(palette.accent) else Modifier.glass(glassStyle(raised = true), shape, shadow = false))
         .then(
             if (onClick != null) {
                 Modifier.clickable(

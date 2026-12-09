@@ -1,19 +1,25 @@
 package pony.tothemoon.focusguard.ui
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import pony.tothemoon.focusguard.ui.theme.DeepOffColors
+import pony.tothemoon.focusguard.ui.theme.DeepOffTheme
+import pony.tothemoon.focusguard.ui.theme.PaletteId
+import pony.tothemoon.focusguard.ui.theme.ThemeMode
+import pony.tothemoon.focusguard.ui.theme.ThemeSettings
 
-/**
- * Tactile Obsidian (Dark) & Warm Paper (Light) 3-tier matte design tokens.
+/*
+ * Compatibility layer for the pre-redesign screens.
+ *
+ * The design system now lives in `ui/theme/` (DeepOffTheme, DeepOff.colors, glass, motion, type) and
+ * `ui/components/`. The names below keep the existing screens compiling and map them onto the new
+ * tokens, so they already show the chosen palette and mode. New code should use `DeepOff.colors`.
  */
+
 @Immutable
 data class DeepOffPalette(
     val isDark: Boolean,
@@ -33,47 +39,43 @@ data class DeepOffPalette(
     val onAccent: Color = Color.White,
 )
 
-val DarkDeepOffPalette = DeepOffPalette(
-    isDark = true,
-    canvas = Color(0xFF090A0D),
-    surface = Color(0xFF14161B),
-    surfaceElevated = Color(0xFF1E2128),
-    textPrimary = Color(0xFFF5F7FA),
-    textSecondary = Color(0xFF949BA8),
-    textTertiary = Color(0xFF5C6370),
-    accent = Color(0xFFFF6B00),
-    accentSoft = Color(0x24FF6B00),
-    danger = Color(0xFFEF4444),
-    dangerSoft = Color(0x24EF4444),
-    live = Color(0xFF22C55E),
-    liveSoft = Color(0x2422C55E),
-    divider = Color(0xFF23262F),
+/** Old palette fields mapped onto the new tokens (three colours per palette: no red/green extras). */
+fun legacyPaletteOf(c: DeepOffColors): DeepOffPalette = DeepOffPalette(
+    isDark = c.isDark,
+    canvas = c.ground,
+    surface = c.glassSolid,
+    surfaceElevated = c.glass2.compositeOverOpaque(c.glassSolid),
+    textPrimary = c.text,
+    textSecondary = c.text2.compositeOverOpaque(c.ground),
+    textTertiary = c.text3.compositeOverOpaque(c.ground),
+    accent = c.accent,
+    accentSoft = c.accent.copy(alpha = 0.14f),
+    danger = c.accentText,
+    dangerSoft = c.accent.copy(alpha = 0.14f),
+    live = c.accentText,
+    liveSoft = c.accent.copy(alpha = 0.14f),
+    divider = c.hairline.compositeOverOpaque(c.ground),
+    onAccent = c.onAccent,
 )
 
-val LightDeepOffPalette = DeepOffPalette(
-    isDark = false,
-    canvas = Color(0xFFF5F6F8),
-    surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFECEEF2),
-    textPrimary = Color(0xFF111318),
-    textSecondary = Color(0xFF5D6472),
-    textTertiary = Color(0xFF8F96A3),
-    accent = Color(0xFFF06000),
-    accentSoft = Color(0x1AF06000),
-    danger = Color(0xFFDC2626),
-    dangerSoft = Color(0x1ADC2626),
-    live = Color(0xFF16A34A),
-    liveSoft = Color(0x1A16A34A),
-    divider = Color(0xFFE2E5EC),
-)
+private fun Color.compositeOverOpaque(bottom: Color): Color {
+    val a = alpha
+    return Color(
+        red = red * a + bottom.red * (1f - a),
+        green = green * a + bottom.green * (1f - a),
+        blue = blue * a + bottom.blue * (1f - a),
+        alpha = 1f,
+    )
+}
+
+val DarkDeepOffPalette: DeepOffPalette = legacyPaletteOf(DeepOffColors.of(PaletteId.VERMILLION, dark = true))
+val LightDeepOffPalette: DeepOffPalette = legacyPaletteOf(DeepOffColors.of(PaletteId.VERMILLION, dark = false))
 
 val LocalDeepOffPalette = staticCompositionLocalOf { DarkDeepOffPalette }
 
 val TabularTextStyle = TextStyle(fontFeatureSettings = "tnum")
 
-/**
- * Backward-compatible color tokens mapped to Tactile Obsidian palette.
- */
+/** Static colours for code outside composition; Vermillion dark. Prefer `DeepOff.colors`. */
 object FocusColors {
     val BgBlack = DarkDeepOffPalette.canvas
     val CardSurface = DarkDeepOffPalette.surface
@@ -88,7 +90,7 @@ object FocusColors {
     val PureWhite = Color(0xFFFFFFFF)
     val SilverGlow = DarkDeepOffPalette.textSecondary
     val AccentBlue = DarkDeepOffPalette.accent
-    val AccentSoft = Color(0xFFFF8C38)
+    val AccentSoft = DarkDeepOffPalette.danger
     val DangerSubtle = DarkDeepOffPalette.danger
     val LiveGreen = DarkDeepOffPalette.live
 
@@ -97,58 +99,26 @@ object FocusColors {
     )
 
     val PrimaryCtaBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFFFF6B00), Color(0xFFE55D00)),
+        colors = listOf(DarkDeepOffPalette.accent, DarkDeepOffPalette.accent),
     )
 }
 
 @Composable
 fun themeAccentColor(): Color = LocalDeepOffPalette.current.accent
 
-private val DeepOffDarkScheme = darkColorScheme(
-    primary = DarkDeepOffPalette.accent,
-    onPrimary = DarkDeepOffPalette.onAccent,
-    secondary = DarkDeepOffPalette.textSecondary,
-    onSecondary = DarkDeepOffPalette.canvas,
-    background = DarkDeepOffPalette.canvas,
-    onBackground = DarkDeepOffPalette.textPrimary,
-    surface = DarkDeepOffPalette.surface,
-    onSurface = DarkDeepOffPalette.textPrimary,
-    surfaceVariant = DarkDeepOffPalette.surfaceElevated,
-    onSurfaceVariant = DarkDeepOffPalette.textSecondary,
-    outline = DarkDeepOffPalette.divider,
-    error = DarkDeepOffPalette.danger,
-    onError = Color.White,
-)
-
-private val DeepOffLightScheme = lightColorScheme(
-    primary = LightDeepOffPalette.accent,
-    onPrimary = LightDeepOffPalette.onAccent,
-    secondary = LightDeepOffPalette.textSecondary,
-    onSecondary = LightDeepOffPalette.surface,
-    background = LightDeepOffPalette.canvas,
-    onBackground = LightDeepOffPalette.textPrimary,
-    surface = LightDeepOffPalette.surface,
-    onSurface = LightDeepOffPalette.textPrimary,
-    surfaceVariant = LightDeepOffPalette.surfaceElevated,
-    onSurfaceVariant = LightDeepOffPalette.textSecondary,
-    outline = LightDeepOffPalette.divider,
-    error = LightDeepOffPalette.danger,
-    onError = Color.White,
-)
-
+/**
+ * Legacy entry point. With [settings] it is [DeepOffTheme] with the user's palette, mode and glass;
+ * without, it keeps the old `darkTheme` switch (Vermillion).
+ */
 @Composable
 fun FocusGuardProTheme(
     darkTheme: Boolean = true,
     @Suppress("UNUSED_PARAMETER") themeStyle: String = "CLASSIC",
+    settings: ThemeSettings? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = if (darkTheme) DarkDeepOffPalette else LightDeepOffPalette
-    val colorScheme = if (darkTheme) DeepOffDarkScheme else DeepOffLightScheme
-
-    CompositionLocalProvider(LocalDeepOffPalette provides palette) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            content = content,
-        )
-    }
+    DeepOffTheme(
+        settings = settings ?: ThemeSettings(mode = if (darkTheme) ThemeMode.DARK else ThemeMode.LIGHT),
+        content = content,
+    )
 }
