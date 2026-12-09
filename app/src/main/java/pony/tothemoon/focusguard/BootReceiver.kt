@@ -103,6 +103,9 @@ class BootReceiver : BroadcastReceiver() {
                 // 재부팅 직후 남은 시간을 새 부팅 기준으로 다시 고정한다 (이후 시계 변경으로 끝나지 않게).
                 lockController.checkpointActiveLocks()
 
+                // 재부팅 뒤 AlarmManager가 비었으므로 친구 알람 예약을 다시 건다 (저장된 값 먼저, 그다음 서버 확인).
+                runCatching { pony.tothemoon.core.friendalarm.FriendAlarmCoordinator.restoreFromLocal(context) }
+
                 // 부팅 시점에 이미 진행 구간 안에 있는 예약 잠금(예: 22:59 전원 OFF -> 23:05 부팅, 23:00~07:00 예약) 즉시 복구
                 activateCurrentlyActiveReservationsIfNeeded()
             } finally {

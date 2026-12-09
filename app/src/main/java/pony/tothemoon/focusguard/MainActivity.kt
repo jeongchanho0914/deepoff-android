@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -118,6 +120,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // "Now" friend alarms ring right away only while this UI is showing; also catch up on scheduled ones.
+        pony.tothemoon.core.friendalarm.FriendAlarmLive.setAppUiVisible(this, true)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { pony.tothemoon.core.friendalarm.FriendAlarmCoordinator.sync(applicationContext) }
+        }
+    }
+
+    override fun onStop() {
+        pony.tothemoon.core.friendalarm.FriendAlarmLive.setAppUiVisible(this, false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissions()
@@ -154,6 +170,7 @@ class MainActivity : ComponentActivity() {
             val myFriendCode by viewModel.myFriendCode.collectAsState()
             val myUsername by viewModel.myUsername.collectAsState()
             val leaderboardEntries by viewModel.leaderboardEntries.collectAsState()
+            val sentAlarms by viewModel.sentAlarms.collectAsState()
             val incomingFriendRequests by viewModel.incomingFriendRequests.collectAsState()
             val leaderboardLoading by viewModel.leaderboardLoading.collectAsState()
             val leaderboardStatus by viewModel.leaderboardStatus.collectAsState()
@@ -327,6 +344,9 @@ class MainActivity : ComponentActivity() {
                                                             onRejectRequest = { viewModel.rejectFriendRequest(it) },
                                                             onRemoveFriend = { viewModel.removeFriend(it) },
                                                             onClearStatus = { viewModel.clearLeaderboardStatus() },
+                                                            sentAlarms = sentAlarms,
+                                                            onSendAlarm = { toUid, content, fireAt, done -> viewModel.sendFriendAlarm(toUid, content, fireAt, done) },
+                                                            onOpenAlarmSend = { viewModel.refreshSentAlarms() },
                                                         )
                                                         else -> ProtectionSettingsTab(state, viewModel)
                                                     }
@@ -391,6 +411,9 @@ class MainActivity : ComponentActivity() {
                                                             onRejectRequest = { viewModel.rejectFriendRequest(it) },
                                                             onRemoveFriend = { viewModel.removeFriend(it) },
                                                             onClearStatus = { viewModel.clearLeaderboardStatus() },
+                                                            sentAlarms = sentAlarms,
+                                                            onSendAlarm = { toUid, content, fireAt, done -> viewModel.sendFriendAlarm(toUid, content, fireAt, done) },
+                                                            onOpenAlarmSend = { viewModel.refreshSentAlarms() },
                                                         )
                                                         else -> ProtectionSettingsTab(state, viewModel)
                                                     }

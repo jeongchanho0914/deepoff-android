@@ -219,8 +219,15 @@ fun ProfileAvatar(
     fallbackName: String,
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
+    characterId: String? = null,
 ) {
     val palette = LocalDeepOffPalette.current
+    // A chosen profile character wins over a photo: it is the user's explicit pick and what friends should see.
+    val character = remember(characterId) { pony.tothemoon.core.friendalarm.ProfileCharacter.fromIdOrNull(characterId) }
+    if (character != null) {
+        CharacterAvatar(character, size = size, modifier = modifier)
+        return
+    }
     val trimmed = remember(photoBase64) { photoBase64.trim() }
     val cacheKey = remember(trimmed) { trimmed.hashCode() }
     var decodedBitmap by remember(trimmed) {

@@ -11,4 +11,7 @@
 - [Short-form blocking feature spec](specs/shorts-block.feature): scenarios mapped to the JUnit tests in `core/web/`.
 - [Testing guide / 로컬 테스트 안내](TESTING.md): the local unit-test command and the spec-to-test convention.
 
+- [프로필 캐릭터와 친구 알람](FRIEND_ALARMS.md): 캐릭터 저장, 친구에게만 보내는 알람, 푸시 없는 전달과 지연, 집중 잠금 중 울림.
+- [프로필·알람 시나리오](specs/profile-alarm.feature): 규칙 에뮬레이터 테스트와 JUnit 테스트에 같은 제목으로 연결돼요.
+
 Firestore 규칙을 바꾸면 `firestore-tests/`의 에뮬레이터 시나리오와 이 문서 색인을 함께 확인해 주세요.

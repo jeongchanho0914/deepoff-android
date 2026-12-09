@@ -78,6 +78,8 @@ class FocusGuardApp : Application() {
         FreshStartResetV620.wipeLocalStorageIfNeeded(this)
         FreshStartResetV620.signOutFirebaseIfResetRan()
         BootSession.init(this)
+        // Friend alarms: a battery-friendly periodic check (no push on the free plan, see docs/FRIEND_ALARMS.md).
+        pony.tothemoon.core.friendalarm.FriendAlarmWork.ensurePeriodic(this)
         remoteControlRepository.startListening { targets ->
             remoteControlScope.launch {
                 runCatching {

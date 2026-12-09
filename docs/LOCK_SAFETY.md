@@ -10,6 +10,8 @@ Only a changed rotation or real size on the powered-on default display relayouts
 
 Incoming call and alarm UI is allowed without relying on phone-state permission. The current default dialer, alarm-clock intent handlers, home launcher, and input method are resolved from Android. Known system call and clock packages are also protected. These packages, Google Play services, Samsung AOD/dynamic lock, Android dreams, and power-menu packages must not be force-stopped.
 
+A friend alarm (`FriendAlarmRingActivity`) is treated like a call or the clock app: a real alarm that must be heard. During an active lock the lock overlay steps aside for it and returns when it ends (10-minute safety timeout); DeepOff itself is never force-stopped. See [FRIEND_ALARMS.md](FRIEND_ALARMS.md).
+
 Onboarding requests `READ_PHONE_STATE` when it has not already been granted. This permission supports call-state tracking; call and alarm UI exceptions do not depend on it.
 
 ## Reservations and boot

@@ -1272,7 +1272,7 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun maybeForceStopViaShizuku(pkg: String, snap: GuardSnapshot) {
         if (pkg == ShizukuGrayscaleController.SHIZUKU_PACKAGE) return
-        if (!LockSafetyDecisions.shouldForceStopPackage(pkg, currentSystemPackages())) return
+        if (!LockSafetyDecisions.shouldForceStopPackage(pkg, currentSystemPackages(), ownPackage = packageName)) return
         if (AllowedAppSessionTracker.isCurrentlyAllowedPackage(pkg)) return
         if (!snap.settings.shizukuStrictLockEnabled || !ShizukuGrayscaleController.hasShizukuPermission()) {
             return
