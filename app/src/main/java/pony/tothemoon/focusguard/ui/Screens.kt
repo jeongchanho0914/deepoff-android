@@ -2785,6 +2785,8 @@ private fun ShortFormSubTab(
                 Triple(ShortFormPlatform.YOUTUBE, "유튜브 쇼츠 차단", "쇼츠 피드 진입 시 즉시 이탈"),
                 Triple(ShortFormPlatform.INSTAGRAM, "인스타그램 릴스 차단", "릴스 탭 및 릴스 영상 차단"),
                 Triple(ShortFormPlatform.TIKTOK, "틱톡 차단", "틱톡 앱 실행 및 피드 차단"),
+                Triple(ShortFormPlatform.NAVER_CLIP, "네이버 클립 차단", "네이버 앱 클립 탭과 클립 주소 차단"),
+                Triple(ShortFormPlatform.FACEBOOK, "페이스북 릴스 차단", "릴스 탭 및 릴스 영상 차단"),
             )
             platforms.forEachIndexed { idx, (platform, title, desc) ->
                 val enabled = platform in state.settings.blockedShortForms

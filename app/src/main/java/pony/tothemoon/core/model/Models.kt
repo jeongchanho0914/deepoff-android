@@ -83,23 +83,27 @@ data class TimerInfo(
 @Serializable
 enum class ShortFormPlatform(
     val packages: Set<String>,
-    val triggerViewIds: Set<String>,
     val displayName: String,
 ) {
     YOUTUBE(
         packages = setOf("com.google.android.youtube", "app.revanced.android.youtube"),
-        triggerViewIds = setOf("reel_recycler", "reel_watch_fragment_root"),
         displayName = "유튜브 쇼츠",
     ),
     INSTAGRAM(
         packages = setOf("com.instagram.android", "com.instagram.lite"),
-        triggerViewIds = setOf("clips_viewer_view_pager"),
         displayName = "인스타그램 릴스",
     ),
     TIKTOK(
         packages = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go"),
-        triggerViewIds = setOf("viewpager", "feed_view_pager"),
         displayName = "틱톡",
+    ),
+    NAVER_CLIP(
+        packages = setOf("com.nhn.android.search"),
+        displayName = "네이버 클립",
+    ),
+    FACEBOOK(
+        packages = setOf("com.facebook.katana", "com.facebook.lite"),
+        displayName = "페이스북 릴스",
     ),
 }
 

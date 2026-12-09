@@ -33,6 +33,10 @@ import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.datastore.WebsiteBlockStore
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.ShortFormPlatform
+import pony.tothemoon.core.web.BrowserSurfaces
+import pony.tothemoon.core.web.NodeSnapshot
+import pony.tothemoon.core.web.ScreenSnapshot
+import pony.tothemoon.core.web.ShortFormScreenDetector
 import pony.tothemoon.core.model.TimerInfo
 import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.core.safety.LockStabilitySafety
@@ -70,6 +74,8 @@ class LockAccessibilityService : AccessibilityService() {
     private var lastSettingsScanAt = 0L
     private var lastStoreScanAt = 0L
     private var lastShortFormBlockAt = 0L
+    private var lastShortFormScanMs = 0L
+    private var lastShortFormScanHit = false
     private var lastBetaBlockAt = 0L
     private var lastWebBlockAt = 0L
     private var lastWebBlockOverlayAt = 0L
@@ -859,7 +865,16 @@ class LockAccessibilityService : AccessibilityService() {
         }
         lastContentScanAt = now
 
-        if (pkg in getAllBrowserPackages()) {
+        val urlSurfaceSnapshot = if (BrowserSurfaces.isBrowserPackage(pkg, getDiscoveredBrowserPackages()) ||
+            pkg in BrowserSurfaces.IN_APP_BROWSER_HOSTS
+        ) {
+            captureSnapshot(pkg, eventCls.takeIf { eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED })
+        } else {
+            null
+        }
+        if (urlSurfaceSnapshot != null &&
+            BrowserSurfaces.shouldInspectUrl(urlSurfaceSnapshot, getDiscoveredBrowserPackages())
+        ) {
             // 0) 시크릿 탭 / 비밀 모드 차단
             if (snap.settings.blockIncognitoEnabled && detectIncognitoMode()) {
                 if (now - lastBetaBlockAt > 300L) {
@@ -877,7 +892,8 @@ class LockAccessibilityService : AccessibilityService() {
                 }
                 return
             }
-            val rawUrl = extractBrowserUrl(pkg)
+            // 시크릿 탭도 일반 탭과 똑같이 주소를 검사한다 (위 분기는 차단 설정이 켜진 경우에만 return).
+            val rawUrl = extractBrowserUrl(urlSurfaceSnapshot)
             if (rawUrl != null) {
                 val normalized = WebsiteBlockStore.normalizeUrl(rawUrl)
                 if (normalized != null) {
@@ -1000,6 +1016,8 @@ class LockAccessibilityService : AccessibilityService() {
                         ShortFormPlatform.YOUTUBE -> "유튜브"
                         ShortFormPlatform.INSTAGRAM -> "인스타그램"
                         ShortFormPlatform.TIKTOK -> "틱톡"
+                        ShortFormPlatform.NAVER_CLIP -> "네이버 클립"
+                        ShortFormPlatform.FACEBOOK -> "페이스북"
                     }
                     FocusNudgeNotifier.notifyShortFormBlocked(this, pLabel)
                     if (matchedPlatform == ShortFormPlatform.TIKTOK) {
@@ -1442,9 +1460,10 @@ class LockAccessibilityService : AccessibilityService() {
         return results
     }
 
-    private fun getAllBrowserPackages(): Set<String> {
+    /** Browser apps found through the VIEW intent (cached 60s); static ones live in [BrowserSurfaces]. */
+    private fun getDiscoveredBrowserPackages(): Set<String> {
         val now = System.currentTimeMillis()
-        if (cachedBrowserPackages.isNotEmpty() && now - cachedBrowserPackagesAt < 60_000L) {
+        if (cachedBrowserPackagesAt != 0L && now - cachedBrowserPackagesAt < 60_000L) {
             return cachedBrowserPackages
         }
         val discovered = runCatching {
@@ -1452,29 +1471,14 @@ class LockAccessibilityService : AccessibilityService() {
             packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
                 .mapNotNull { it.activityInfo?.packageName }
                 .filter { it.isNotBlank() && it != packageName }
-        }.getOrDefault(emptyList())
-        val merged = BROWSER_PACKAGES + discovered
-        cachedBrowserPackages = merged
+                .toSet()
+        }.getOrDefault(emptySet())
+        cachedBrowserPackages = discovered
         cachedBrowserPackagesAt = now
-        return merged
+        return discovered
     }
 
-    private fun extractUrlFromText(raw: String?): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isBlank()) return null
-        if (WebsiteBlockStore.normalizeUrl(trimmed) != null) return trimmed
-        val match = URL_EXTRACT_REGEX.find(trimmed)?.value ?: return null
-        return match.takeIf { WebsiteBlockStore.normalizeUrl(it) != null }
-    }
-
-    private fun extractNodeUrl(node: AccessibilityNodeInfo): String? {
-        extractUrlFromText(node.text?.toString())?.let { return it }
-        extractUrlFromText(node.contentDescription?.toString())?.let { return it }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            extractUrlFromText(node.stateDescription?.toString())?.let { return it }
-        }
-        return null
-    }
+    private fun extractUrlFromText(raw: String?): String? = BrowserSurfaces.extractUrlFromText(raw)
 
     private fun extractCandidateUrls(rawUrl: String): List<String> {
         val candidates = ArrayList<String>(4)
@@ -1526,103 +1530,47 @@ class LockAccessibilityService : AccessibilityService() {
         windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
     }.getOrDefault(false)
 
-    private fun isBrowserAddressBarFocused(root: AccessibilityNodeInfo, urlBarIds: List<String>, hasImeOpen: Boolean): Boolean {
-        if (!hasImeOpen) return false
-        val focused = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return false
-        val focusedId = focused.viewIdResourceName.orEmpty()
-        if (focusedId.isNotBlank()) {
-            if (focusedId in urlBarIds) return true
-            val lowerId = focusedId.lowercase()
-            if (lowerId.contains("url") ||
-                lowerId.contains("location_bar") ||
-                lowerId.contains("omnibar") ||
-                lowerId.contains("search_box") ||
-                lowerId.contains("search_bar") ||
-                lowerId.contains("edit_url") ||
-                lowerId.contains("address")
-            ) {
-                return true
-            }
-        }
-        // If an editable EditText in the browser's top/bottom toolbar chrome has input focus
-        // (and is NOT an HTML input inside a WebView/GeckoView), the user is currently typing a query/URL.
-        if (focused.isEditable) {
-            val cls = focused.className?.toString().orEmpty()
-            val isNativeEdit = cls.contains("EditText", ignoreCase = true) ||
-                cls.contains("AutoComplete", ignoreCase = true)
-            if (isNativeEdit) {
-                val screenHeight = resources.displayMetrics.heightPixels
-                val rect = Rect()
-                focused.getBoundsInScreen(rect)
-                val inTopChrome = rect.top in 0..(screenHeight * 0.25f).toInt()
-                val inBottomChrome = rect.bottom >= (screenHeight * 0.50f).toInt()
-                if (inTopChrome || inBottomChrome) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
+    private fun extractBrowserUrl(snapshot: ScreenSnapshot): String? =
+        BrowserSurfaces.extractUrl(snapshot, BrowserSurfaces.urlBarIds(snapshot.packageName), isImeWindowOpen())
 
-    private fun extractBrowserUrl(browserPkg: String): String? {
+    /** Copies the active window into a pure [ScreenSnapshot] (bounded BFS, page content marked). */
+    private fun captureSnapshot(pkg: String, activityClass: String?): ScreenSnapshot? {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
-        val urlBarIds = BROWSER_URL_BAR_IDS[browserPkg] ?: listOf(
-            "$browserPkg:id/url_bar",
-            "$browserPkg:id/mozac_browser_toolbar_url_view",
-            "$browserPkg:id/mozac_browser_toolbar_origin_view",
-        )
-        val hasImeOpen = isImeWindowOpen()
-        // Do NOT block while the user is actively typing in the address bar with IME open (prevents inline autocomplete
-        // false-blocking), but NEVER suppress URL extraction if the keyboard is closed!
-        if (isBrowserAddressBarFocused(root, urlBarIds, hasImeOpen)) {
-            return null
-        }
-        for (id in urlBarIds) {
-            if (id.contains("edit_url", ignoreCase = true)) continue
-            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull() ?: continue
-            for (node in nodes) {
-                if (hasImeOpen && node.isFocused) continue
-                extractNodeUrl(node)?.let { return it }
-            }
-        }
-        // Fallback: scan BOTH top 25% and bottom 25% toolbar areas (handles Firefox/Samsung bottom address bar)
-        // Skip recursing inside WebView/GeckoView/SurfaceView content subtrees so BFS budget stays on toolbar chrome
-        val screenHeight = resources.displayMetrics.heightPixels
-        val topCutoff = (screenHeight * 0.25f).toInt()
-        val bottomCutoff = (screenHeight * 0.75f).toInt()
-        val bottomMinTop = (screenHeight * 0.65f).toInt()
+        val metrics = resources.displayMetrics
+        val nodes = ArrayList<NodeSnapshot>(64)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Boolean>>()
+        queue.add(root to false)
         val rect = Rect()
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 150) {
-            val cur = queue.removeFirst()
+        while (queue.isNotEmpty() && visited < MAX_SNAPSHOT_NODES) {
+            val (node, inWeb) = queue.removeFirst()
             visited++
-            val clsName = cur.className?.toString().orEmpty()
-            if (clsName.contains("WebView", ignoreCase = true) ||
-                clsName.contains("GeckoView", ignoreCase = true) ||
-                clsName.contains("SurfaceView", ignoreCase = true)
-            ) {
-                continue
-            }
-            if (!hasImeOpen || !cur.isFocused) {
-                val extracted = extractNodeUrl(cur)
-                if (extracted != null) {
-                    cur.getBoundsInScreen(rect)
-                    val inTopBar = rect.top in 0..topCutoff && rect.height() < screenHeight / 2
-                    val inBottomBar = rect.bottom in bottomCutoff..(screenHeight + 100) &&
-                        rect.top >= bottomMinTop &&
-                        rect.height() < screenHeight / 2
-                    if (inTopBar || inBottomBar) {
-                        return extracted
-                    }
-                }
-            }
-            for (i in 0 until cur.childCount) {
-                cur.getChild(i)?.let { queue.add(it) }
+            val cls = node.className?.toString().orEmpty()
+            val isWebRoot = cls.contains("WebView", true) || cls.contains("GeckoView", true) || cls.contains("SurfaceView", true)
+            node.getBoundsInScreen(rect)
+            nodes.add(
+                NodeSnapshot(
+                    viewId = node.viewIdResourceName,
+                    className = cls,
+                    text = node.text?.toString(),
+                    contentDescription = node.contentDescription?.toString(),
+                    left = rect.left,
+                    top = rect.top,
+                    right = rect.right,
+                    bottom = rect.bottom,
+                    visibleToUser = node.isVisibleToUser,
+                    selected = node.isSelected,
+                    focused = node.isFocused,
+                    editable = node.isEditable,
+                    inWebContent = inWeb,
+                ),
+            )
+            // Page content is not app chrome: its children are kept but flagged, and capped by the node budget.
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it to (inWeb || isWebRoot)) }
             }
         }
-        return null
+        return ScreenSnapshot(pkg, metrics.widthPixels, metrics.heightPixels, nodes, activityClass)
     }
 
     private fun detectBlockedInputKeyword(
@@ -1684,54 +1632,6 @@ class LockAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun detectBlockedSite(browserPkg: String, blockedSites: Set<String>): String? {
-        val root = rootInActiveWindow ?: return null
-
-        fun matchDomain(rawText: String): String? {
-            val lower = rawText.lowercase()
-            if (lower.isBlank()) return null
-            return blockedSites.firstOrNull { site ->
-                val normalized = site.trim().lowercase()
-                    .removePrefix("https://")
-                    .removePrefix("http://")
-                    .removePrefix("www.")
-                normalized.isNotBlank() && lower.contains(normalized)
-            }
-        }
-
-        // 1차: 알려진 브라우저 주소창 ID 검사
-        val urlBarIds = BROWSER_URL_BAR_IDS[browserPkg] ?: listOf("$browserPkg:id/url_bar")
-        for (id in urlBarIds) {
-            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull() ?: continue
-            for (node in nodes) {
-                matchDomain(node.text?.toString().orEmpty())?.let { return it }
-            }
-        }
-
-        // 2차 폴백: 브라우저 상단 22% 영역의 주소창/툴바 텍스트 노드 직접 스캔 (View ID 변경 대응)
-        val screenHeight = resources.displayMetrics.heightPixels
-        val topCutoff = (screenHeight * 0.22f).toInt()
-        val rect = Rect()
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < 60) {
-            val cur = queue.removeFirst()
-            visited++
-            val txt = cur.text?.toString().orEmpty()
-            if (txt.isNotBlank() && (txt.contains('.') || txt.contains('/'))) {
-                cur.getBoundsInScreen(rect)
-                if (rect.top in 0..topCutoff) {
-                    matchDomain(txt)?.let { return it }
-                }
-            }
-            for (i in 0 until cur.childCount) {
-                cur.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        return null
-    }
-
     private fun detectBlockedBehavior(
         pkg: String,
         presets: Set<String>,
@@ -1763,13 +1663,14 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun detectShortForm(platform: ShortFormPlatform): Boolean {
         if (platform == ShortFormPlatform.TIKTOK) return true
-        val root: AccessibilityNodeInfo = rootInActiveWindow ?: return false
-        for (viewId in platform.triggerViewIds) {
-            val fullId = "${root.packageName}:id/$viewId"
-            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(fullId) }.getOrNull()
-            if (!nodes.isNullOrEmpty()) return true
-        }
-        return false
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        // Snapshots walk the node tree; a clean screen is not re-scanned more than 4 times a second.
+        if (!lastShortFormScanHit && nowMs - lastShortFormScanMs < SHORT_FORM_SCAN_INTERVAL_MS) return false
+        lastShortFormScanMs = nowMs
+        val pkg = rootInActiveWindow?.packageName?.toString() ?: return false
+        val snapshot = captureSnapshot(pkg, null) ?: return false
+        lastShortFormScanHit = ShortFormScreenDetector.isShortFormScreen(platform, snapshot)
+        return lastShortFormScanHit
     }
 
     private fun isPowerMenuEvent(event: AccessibilityEvent, pkg: String): Boolean {
@@ -2026,6 +1927,8 @@ class LockAccessibilityService : AccessibilityService() {
         private const val SYSTEM_PACKAGE_REFRESH_MS = 30_000L
         private const val POWER_MENU_FOLLOW_UP_WINDOW_MS = 5_000L
         private const val MAX_VISIBLE_NODE_SCAN = 2_000
+        private const val MAX_SNAPSHOT_NODES = 300
+        private const val SHORT_FORM_SCAN_INTERVAL_MS = 250L
         private val SETTINGS_PACKAGES = setOf(
             "com.android.settings",
             "com.samsung.android.settings",
@@ -2143,9 +2046,6 @@ class LockAccessibilityService : AccessibilityService() {
             "제거",
             "uninstall",
         )
-        private val URL_EXTRACT_REGEX = Regex(
-            """(?:https?://)?(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:/[^\s,;"'<>()\[\]]*)?""",
-        )
         private val REDIRECT_PARAM_REGEX = Regex(
             """(?:[?&])(?:q|url|u|target|redirect|dest|continue)=([^&\s]+)""",
             RegexOption.IGNORE_CASE,
@@ -2162,83 +2062,5 @@ class LockAccessibilityService : AccessibilityService() {
             """(?:https?://)?([a-zA-Z0-9-]+)\.translate\.goog(/[^?#\s]*)?""",
             RegexOption.IGNORE_CASE,
         )
-        private val BROWSER_PACKAGES = setOf(
-            "com.android.chrome",
-            "com.chrome.beta",
-            "com.chrome.dev",
-            "com.chrome.canary",
-            "com.sec.android.app.sbrowser",
-            "com.sec.android.app.sbrowser.beta",
-            "org.mozilla.firefox",
-            "org.mozilla.firefox_beta",
-            "org.mozilla.fenix",
-            "org.mozilla.focus",
-            "org.mozilla.klar",
-            "com.naver.whale",
-            "com.brave.browser",
-            "com.microsoft.emmx",
-            "com.opera.browser",
-            "com.opera.mini.native",
-            "com.opera.gx",
-            "com.kiwibrowser.browser",
-            "com.vivaldi.browser",
-            "com.duckduckgo.mobile.android",
-            "mark.via.gp",
-            "mark.via",
-            "com.google.android.googlequicksearchbox",
-            "com.nhn.android.search",
-            "net.daum.android.daum",
-        )
-        private val BROWSER_URL_BAR_IDS: Map<String, List<String>> = buildMap {
-            for (p in listOf(
-                "org.mozilla.firefox",
-                "org.mozilla.firefox_beta",
-                "org.mozilla.fenix",
-                "org.mozilla.focus",
-                "org.mozilla.klar",
-            )) {
-                put(
-                    p,
-                    listOf(
-                        "$p:id/mozac_browser_toolbar_url_view",
-                        "$p:id/mozac_browser_toolbar_origin_view",
-                        "$p:id/mozac_browser_toolbar_edit_url_view",
-                        "$p:id/url_bar",
-                    ),
-                )
-            }
-            for (p in listOf(
-                "com.android.chrome",
-                "com.chrome.beta",
-                "com.chrome.dev",
-                "com.chrome.canary",
-                "com.naver.whale",
-                "com.brave.browser",
-                "com.microsoft.emmx",
-                "com.kiwibrowser.browser",
-                "com.vivaldi.browser",
-            )) {
-                put(p, listOf("$p:id/url_bar"))
-            }
-            for (p in listOf(
-                "com.sec.android.app.sbrowser",
-                "com.sec.android.app.sbrowser.beta",
-            )) {
-                put(p, listOf("$p:id/location_bar_edit_text", "$p:id/url_bar"))
-            }
-            put("com.nhn.android.search", listOf("com.nhn.android.search:id/search_bar_text", "com.nhn.android.search:id/url_bar"))
-            put("net.daum.android.daum", listOf("net.daum.android.daum:id/url_bar", "net.daum.android.daum:id/search_bar_text"))
-            put("com.duckduckgo.mobile.android", listOf("com.duckduckgo.mobile.android:id/omnibarTextInput"))
-            put("com.opera.browser", listOf("com.opera.browser:id/url_field", "com.opera.browser:id/url_bar"))
-            put("com.opera.mini.native", listOf("com.opera.mini.native:id/url_field"))
-            put("com.opera.gx", listOf("com.opera.gx:id/url_field"))
-            put(
-                "com.google.android.googlequicksearchbox",
-                listOf(
-                    "com.google.android.googlequicksearchbox:id/googleapp_browser_url_bar",
-                    "com.google.android.googlequicksearchbox:id/url_bar",
-                ),
-            )
-        }
     }
 }

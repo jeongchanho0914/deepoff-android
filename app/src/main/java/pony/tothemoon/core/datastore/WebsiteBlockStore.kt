@@ -11,7 +11,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import pony.tothemoon.core.model.ShortFormPlatform
-import java.net.URLDecoder
+import pony.tothemoon.core.web.ShortFormUrlRules
+import pony.tothemoon.core.web.UrlNormalizer
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
@@ -230,20 +231,15 @@ class WebsiteBlockStore @Inject constructor(
     }
 
     fun isUrlBlocked(rawUrl: String): String? {
-        val (host, exactPath) = normalizeUrl(rawUrl) ?: return null
-
-        val exactPaths = _blockedExactPathsFlow.value
-        for (blocked in exactPaths) {
-            if (exactPath == blocked || exactPath.startsWith("$blocked/")) {
-                return blocked
-            }
+        val url = UrlNormalizer.normalize(rawUrl) ?: return null
+        // Path rules first so the more specific rule is reported.
+        for (blocked in _blockedExactPathsFlow.value) {
+            val rule = UrlNormalizer.parseRule(blocked) ?: continue
+            if (UrlNormalizer.matches(url, rule)) return blocked
         }
-
-        val hosts = _blockedHostsFlow.value
-        for (blocked in hosts) {
-            if (host == blocked || host.endsWith(".$blocked")) {
-                return blocked
-            }
+        for (blocked in _blockedHostsFlow.value) {
+            val rule = UrlNormalizer.parseRule(blocked) ?: continue
+            if (UrlNormalizer.matches(url, rule)) return blocked
         }
         return null
     }
@@ -262,15 +258,7 @@ class WebsiteBlockStore @Inject constructor(
 
     fun findLinkedBlockedDomain(rawUrl: String, blockedPackages: Set<String>): String? {
         if (blockedPackages.isEmpty()) return null
-        val (host, _) = normalizeUrl(rawUrl) ?: return null
-        val linkedDomains = getLinkedBlockedDomains(blockedPackages)
-        for (domain in linkedDomains) {
-            val normalizedDomain = stripMobileAndWww(domain)
-            if (host == normalizedDomain || host.endsWith(".$normalizedDomain")) {
-                return normalizedDomain
-            }
-        }
-        return null
+        return matchLinkedDomain(rawUrl, getLinkedBlockedDomains(blockedPackages))
     }
 
     fun findLinkedBlockedDomain(
@@ -279,13 +267,14 @@ class WebsiteBlockStore @Inject constructor(
         blockedPackages: Set<String>,
     ): String? {
         if (blockedPackages.isEmpty()) return null
-        val (host, _) = normalizeUrl(rawUrl) ?: return null
-        val linkedDomains = getLinkedBlockedDomains(context, blockedPackages)
+        return matchLinkedDomain(rawUrl, getLinkedBlockedDomains(context, blockedPackages))
+    }
+
+    private fun matchLinkedDomain(rawUrl: String, linkedDomains: Set<String>): String? {
+        val url = UrlNormalizer.normalize(rawUrl) ?: return null
         for (domain in linkedDomains) {
-            val normalizedDomain = stripMobileAndWww(domain)
-            if (host == normalizedDomain || host.endsWith(".$normalizedDomain")) {
-                return normalizedDomain
-            }
+            val rule = UrlNormalizer.parseRule(domain) ?: continue
+            if (UrlNormalizer.matches(url, rule)) return rule.host
         }
         return null
     }
@@ -472,9 +461,9 @@ class WebsiteBlockStore @Inject constructor(
                 val userState = manager.getDomainVerificationUserState(packageName)
                     ?: return emptySet()
                 userState.hostToStateMap.keys.mapNotNull { rawHost ->
-                    val cleaned = stripMobileAndWww(
+                    val cleaned = normalizeHostOnly(
                         rawHost.trim().lowercase().removePrefix("*."),
-                    )
+                    ).orEmpty()
                     when {
                         cleaned.isBlank() || !cleaned.contains('.') -> null
                         cleaned.startsWith('.') || cleaned.endsWith('.') || cleaned.contains('*') -> null
@@ -516,7 +505,7 @@ class WebsiteBlockStore @Inject constructor(
             if (blockedPackages.isEmpty()) return emptyList()
             val byDomain = LinkedHashMap<String, String>()
             for (pkg in blockedPackages) {
-                val staticDomains = APP_LINKED_DOMAINS[pkg].orEmpty().map { stripMobileAndWww(it) }
+                val staticDomains = APP_LINKED_DOMAINS[pkg].orEmpty().mapNotNull { normalizeHostOnly(it) }
                 val dynamicDomains = getDynamicAppDomains(context, pkg)
                 for (domain in staticDomains + dynamicDomains) {
                     if (domain.isNotBlank() && domain !in byDomain) {
@@ -527,111 +516,22 @@ class WebsiteBlockStore @Inject constructor(
             return byDomain.entries.map { (domain, pkg) -> domain to pkg }
         }
 
-        fun getShortFormBlockedRules(blockedShortForms: Set<ShortFormPlatform>): List<Pair<String, String>> {
-            if (blockedShortForms.isEmpty()) return emptyList()
-            return buildList {
-                if (ShortFormPlatform.YOUTUBE in blockedShortForms) {
-                    add("youtube.com/shorts" to "유튜브 쇼츠")
-                }
-                if (ShortFormPlatform.INSTAGRAM in blockedShortForms) {
-                    add("instagram.com/reels" to "인스타 릴스")
-                    add("instagram.com/reel" to "인스타 릴스")
-                }
-                if (ShortFormPlatform.TIKTOK in blockedShortForms) {
-                    add("tiktok.com" to "틱톡")
-                }
-            }
-        }
+        fun getShortFormBlockedRules(blockedShortForms: Set<ShortFormPlatform>): List<Pair<String, String>> =
+            ShortFormUrlRules.rulesFor(blockedShortForms).map { it.rule to it.label }
 
         fun findBlockedShortFormUrl(
             rawUrl: String,
             blockedShortForms: Set<ShortFormPlatform>,
-        ): Pair<String, String>? {
-            if (blockedShortForms.isEmpty()) return null
-            val (host, exactPath) = normalizeUrl(rawUrl) ?: return null
-
-            if (ShortFormPlatform.YOUTUBE in blockedShortForms) {
-                if (host == "youtube.com" &&
-                    (exactPath == "youtube.com/shorts" || exactPath.startsWith("youtube.com/shorts/"))
-                ) {
-                    return "youtube.com/shorts" to "유튜브 쇼츠"
-                }
-            }
-            if (ShortFormPlatform.INSTAGRAM in blockedShortForms) {
-                if (host == "instagram.com") {
-                    if (exactPath.startsWith("instagram.com/reels")) {
-                        return "instagram.com/reels" to "인스타 릴스"
-                    }
-                    if (exactPath == "instagram.com/reel" || exactPath.startsWith("instagram.com/reel/")) {
-                        return "instagram.com/reel" to "인스타 릴스"
-                    }
-                }
-            }
-            if (ShortFormPlatform.TIKTOK in blockedShortForms) {
-                if (host == "tiktok.com" || host.endsWith(".tiktok.com")) {
-                    return "tiktok.com" to "틱톡"
-                }
-            }
-            return null
-        }
-
-        private val REPEATED_SLASH_REGEX = Regex("/+")
+        ): Pair<String, String>? =
+            ShortFormUrlRules.find(rawUrl, blockedShortForms)?.let { it.rule to it.label }
 
         /**
-         * Normalizes a raw URL or browser address bar text into (host, exactPath).
-         * - Strips scheme (`http://`, `https://`), query (`?...`), fragment (`#...`), and trailing `/`.
-         * - Strips userinfo (`user@host`), port (`:port`), and trailing dot(s) from host.
-         * - Strips `www.`, `m.`, and `mobile.` prefixes from host (and host portion of exactPath).
-         * - URL-decodes path and collapses repeated slashes (`//` -> `/`).
-         * - Returns null if the string does not look like a valid domain/URL.
+         * Normalizes a raw URL or address bar text into (host, exactPath) where exactPath is
+         * `host/seg1/seg2`. See [UrlNormalizer] for the full rules.
          */
-        fun normalizeUrl(rawUrl: String): Pair<String, String>? {
-            var cleaned = rawUrl.trim().lowercase()
-            if (cleaned.isBlank() || cleaned.any { it.isWhitespace() }) return null
-
-            cleaned = cleaned
-                .removePrefix("https://")
-                .removePrefix("http://")
-                .substringBefore('?')
-                .substringBefore('#')
-                .trimEnd('/')
-
-            if (cleaned.isBlank()) return null
-
-            val slashIdx = cleaned.indexOf('/')
-            val rawAuthority = if (slashIdx >= 0) cleaned.substring(0, slashIdx) else cleaned
-            val rawHost = rawAuthority
-                .substringAfterLast('@')
-                .substringBefore(':')
-                .trimEnd('.')
-            val rawPathPart = if (slashIdx >= 0) cleaned.substring(slashIdx) else ""
-            val normalizedPath = if (rawPathPart.isNotEmpty()) {
-                val decoded = runCatching {
-                    URLDecoder.decode(rawPathPart.replace("+", "%2B"), "UTF-8")
-                }.getOrDefault(rawPathPart)
-                decoded.lowercase()
-                    .replace(REPEATED_SLASH_REGEX, "/")
-                    .trimEnd('/')
-            } else {
-                ""
-            }
-
-            val normalizedHost = stripMobileAndWww(rawHost)
-            if (normalizedHost.isBlank() || !normalizedHost.contains('.')) return null
-            if (normalizedHost.startsWith('.') || normalizedHost.endsWith('.')) return null
-
-            val exactPath = if (normalizedPath.isNotEmpty()) "$normalizedHost$normalizedPath" else normalizedHost
-            return normalizedHost to exactPath
-        }
+        fun normalizeUrl(rawUrl: String): Pair<String, String>? =
+            UrlNormalizer.normalize(rawUrl)?.let { it.host to it.key }
 
         fun normalizeHostOnly(rawHost: String): String? = normalizeUrl(rawHost)?.first
-
-        private fun stripMobileAndWww(host: String): String {
-            var h = host.trim().lowercase()
-            while (h.startsWith("www.") || h.startsWith("m.") || h.startsWith("mobile.")) {
-                h = h.removePrefix("www.").removePrefix("m.").removePrefix("mobile.")
-            }
-            return h
-        }
     }
 }
