@@ -31,3 +31,7 @@ npx firebase-tools@latest emulators:exec --only firestore --project demo-deepoff
 For a stability node check, also run the mission verify-gates command against the feature spec. Device-only screen-off and incoming-call checks are performed by the mission verifier on its emulator. The mission supplies its shared wrapper and exact local SDK path to each worker.
 
 The short-form feature spec is `docs/specs/shorts-block.feature`. Its scenarios map to the JUnit tests in `app/src/test/java/pony/tothemoon/core/web/` (`UrlNormalizerTest`, `ShortFormUrlRulesTest`, `BrowserSurfacesTest`, `ShortFormScreenDetectorTest`). The property tests there use seeded `java.util.Random` loops of 500 inputs, so a failure is reproducible. Real YouTube, Instagram, TikTok, Naver and Facebook screens can only be checked on a device or emulator where those apps are installed.
+
+## 디자인 시스템 시나리오
+
+`docs/specs/ui-foundation.feature`의 시나리오는 같은 제목의 JVM JUnit 테스트로 실행돼요: `app/src/test/java/pony/tothemoon/focusguard/ui/theme/`의 `DeepOffTokensTest`(팔레트·대비)와 `ThemeSettingsAndPolicyTest`(설정 코덱·유리·모션), 그리고 `ui/components/`의 `DurationKeypadStateTest`, `CharacterLogicTest`, `StackMathTest`. 화면에 그려지는 모습(테마 전환, 유리, 캐릭터 움직임, 카드 드래그)은 디버그 빌드의 디자인 갤러리(`docs/DESIGN_SYSTEM.md`)를 에뮬레이터에서 열어 확인해요. 각 컴포넌트 파일에는 `@Preview`도 있어요.
