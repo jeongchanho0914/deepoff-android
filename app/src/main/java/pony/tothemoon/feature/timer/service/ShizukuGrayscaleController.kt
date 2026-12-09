@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.core.safety.LockSystemPackageResolver
+import pony.tothemoon.core.safety.DaltonizerSessionTracker
 import pony.tothemoon.core.safety.DaltonizerState
 import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
@@ -136,8 +137,7 @@ object ShizukuGrayscaleController {
     @Volatile
     private var surfaceFlingerModified: Boolean = false
 
-    private var originalDaltonizerState: DaltonizerState? = null
-    private var appliedDaltonizerState: DaltonizerState? = null
+    private val daltonizerSession = DaltonizerSessionTracker()
 
     @Volatile
     var fullScreenGrayscaleMode: Boolean = false
@@ -599,12 +599,10 @@ object ShizukuGrayscaleController {
             activeAppliedLevel = 2
             return
         }
-        if (originalDaltonizerState == null) {
-            originalDaltonizerState = current
-            appliedDaltonizerState = deepOffState
-        }
         LowStimulusOverlay.hide(context)
-        if (applySystemDaltonizerGrayscale(context, true)) {
+        val applied = applySystemDaltonizerGrayscale(context, true)
+        // 적용에 성공했을 때만 사용자의 원래 색상 보정 상태를 기억해 둔다(실패하면 복구할 것도 없다).
+        if (daltonizerSession.beginGrayscaleSession(current, deepOffState, applied)) {
             activeAppliedLevel = 2
         }
     }
@@ -625,19 +623,13 @@ object ShizukuGrayscaleController {
     private fun restoreColorLocked(context: Context, force: Boolean) {
         if (!force && fullScreenGrayscaleMode) return
         LowStimulusOverlay.hide(context)
-        val original = originalDaltonizerState
-        val applied = appliedDaltonizerState
-        if (original != null && applied != null) {
-            val current = readDaltonizerState(context)
-            if (LockSafetyDecisions.shouldRestoreDaltonizer(original, current, applied)) {
-                writeDaltonizerState(context, original)
-            }
+        daltonizerSession.resolveRestoreState(readDaltonizerState(context))?.let { original ->
+            writeDaltonizerState(context, original)
         }
 
         surfaceFlingerModified = false
         activeAppliedLevel = -1
-        originalDaltonizerState = null
-        appliedDaltonizerState = null
+        daltonizerSession.clear()
     }
 
     private fun readDaltonizerState(context: Context): DaltonizerState {

@@ -90,6 +90,7 @@ import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.TimerInfo
 import pony.tothemoon.core.safety.DisplayGeometry
 import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.LockStabilitySafety
 import pony.tothemoon.core.safety.LockSystemPackageResolver
 import pony.tothemoon.core.safety.SystemPackageSnapshot
 import pony.tothemoon.core.usage.AppUsageCalculator
@@ -305,8 +306,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         if (intent?.action == ACTION_ALLOW_CALL_OVERLAY) {
             @Suppress("DEPRECATION")
             val callState = runCatching { telephonyManager?.callState }.getOrNull()
-            isPhoneCallActive = callState != TelephonyManager.CALL_STATE_IDLE ||
-                intent.getStringExtra(EXTRA_SYSTEM_PACKAGE) != null
+            // READ_PHONE_STATE가 없어 callState가 null이면 그것만으로 통화 중이라고 보지 않는다.
+            isPhoneCallActive = LockStabilitySafety.shouldMarkPhoneCallActive(
+                callState,
+                intent.getStringExtra(EXTRA_SYSTEM_PACKAGE),
+            )
             allowCallOverlayTemporarily(intent.getStringExtra(EXTRA_SYSTEM_PACKAGE))
             return START_STICKY
         }
@@ -379,15 +383,29 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             }
             return
         }
+        // 휴식 단계에서 처음 붙일 때는 addView 직후 isAttachedToWindow가 false라 배너 전환이 무시된다.
+        // 그래서 창 사양을 addView 전에 정해 전체 화면 터치 차단창이 한 번도 뜨지 않게 한다.
+        val windowSpec = LockStabilitySafety.overlayWindowSpec(
+            isPomodoroBreak = isBreakPhase,
+            density = resources.displayMetrics.density,
+        )
+        var windowFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (!windowSpec.focusable) windowFlags = windowFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (!windowSpec.touchModal) windowFlags = windowFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        if (!windowSpec.isBreakBanner) windowFlags = windowFlags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            if (windowSpec.widthMatchParent) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT,
+            if (windowSpec.heightMatchParent) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            windowFlags,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = if (windowSpec.topCenterGravity) {
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            } else {
+                Gravity.TOP or Gravity.START
+            }
+            y = windowSpec.yOffsetPx
             screenOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
@@ -663,8 +681,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             add("com.google.android.dialer")
             add("com.android.server.telecom")
         }
-        hideOverlayForTemporaryPackage(dialerPackages, isCall = true)
-        runCatching { startActivity(targetIntent) }
+        // 긴급 통화 화면이 실제로 열렸을 때만 오버레이를 숨긴다. 실행이 실패하면 잠금을 그대로 둔다.
+        val started = runCatching { startActivity(targetIntent) }.isSuccess
+        if (LockStabilitySafety.shouldHideOverlayAfterEmergencyDialerLaunch(started)) {
+            hideOverlayForTemporaryPackage(dialerPackages, isCall = true)
+        }
     }
 
     private fun queryForegroundPackage(): String? =
