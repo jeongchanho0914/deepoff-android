@@ -43,8 +43,6 @@ import pony.tothemoon.core.datastore.AppSettingsSnapshot
 import pony.tothemoon.core.datastore.SiteVisitEntry
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.datastore.WebsiteBlockStore
-import pony.tothemoon.core.license.LicenseStatus
-import pony.tothemoon.core.license.PaidAppLicenseGuard
 import pony.tothemoon.core.model.AppInfo
 import pony.tothemoon.core.model.EmergencyDismissMission
 import pony.tothemoon.core.model.LockTrigger
@@ -66,6 +64,7 @@ import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 import pony.tothemoon.focusguard.social.LeaderboardRepository
 import pony.tothemoon.focusguard.update.AppUpdateManager
+import pony.tothemoon.focusguard.update.UpdatePolicy
 import pony.tothemoon.focusguard.update.ChangelogEntry
 import pony.tothemoon.focusguard.update.UpdateUiState
 import pony.tothemoon.focusguard.update.WhatsNewSlide
@@ -85,7 +84,6 @@ data class PermissionStatus(
 )
 
 data class MainUiState(
-    val licenseStatus: LicenseStatus = LicenseStatus.DEBUG_BYPASS,
     val activeTimer: TimerInfo? = null,
     val settings: AppSettingsSnapshot = AppSettingsSnapshot(),
     val reservedLocks: List<ReservedLockEntity> = emptyList(),
@@ -126,7 +124,6 @@ class MainViewModel @Inject constructor(
     private val promiseDao: PromiseDao,
     private val lockScheduler: LockScheduler,
     private val lockController: LockController,
-    private val licenseGuard: PaidAppLicenseGuard,
     private val authRepository: AuthRepository,
     private val leaderboardRepository: LeaderboardRepository,
     private val websiteBlockStore: WebsiteBlockStore,
@@ -304,7 +301,6 @@ class MainViewModel @Inject constructor(
             .take(25)
             .mapNotNull { (pkg, mins) -> appByPkg[pkg]?.let { it to mins } }
         MainUiState(
-            licenseStatus = licenseGuard.checkStatus(),
             activeTimer = q.a?.takeIf { it.isActive() },
             settings = q.b,
             reservedLocks = q.c,
@@ -328,7 +324,7 @@ class MainViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = MainUiState(licenseStatus = licenseGuard.checkStatus()),
+        initialValue = MainUiState(),
     )
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -1270,7 +1266,7 @@ class MainViewModel @Inject constructor(
                     )
                 } else {
                     val rc = remoteControlRepository.state.value
-                    val hasNew = info.versionCode > BuildConfig.VERSION_CODE && info.apkUrl.isNotBlank()
+                    val hasNew = UpdatePolicy.isNewerVersion(BuildConfig.VERSION_CODE, info.versionCode, info.apkUrl)
                     val remoteForce = rc.forceUpdate &&
                         (rc.latestVersionCode > BuildConfig.VERSION_CODE || rc.minSupportedVersionCode > BuildConfig.VERSION_CODE)
                     val remoteMinRequired = rc.minSupportedVersionCode > 0 &&
@@ -1320,6 +1316,7 @@ class MainViewModel @Inject constructor(
                                     context = context,
                                     versionCode = info.versionCode,
                                     rawApkUrl = info.apkUrl,
+                                    expectedSha256 = info.apkSha256,
                                     onProgress = {},
                                 )
                             }.onSuccess {
@@ -1354,6 +1351,7 @@ class MainViewModel @Inject constructor(
                         context = context,
                         versionCode = info.versionCode,
                         rawApkUrl = info.apkUrl,
+                                    expectedSha256 = info.apkSha256,
                         onProgress = {},
                     )
                     AppUpdateManager.installApkSmart(context, file) {
@@ -1366,6 +1364,7 @@ class MainViewModel @Inject constructor(
                     context = context,
                     apkUrl = info.apkUrl,
                     versionCode = info.versionCode,
+                    expectedSha256 = info.apkSha256,
                 )
                 if (downloaded != null) {
                     _updateState.value = _updateState.value.copy(
@@ -1430,6 +1429,7 @@ class MainViewModel @Inject constructor(
                     context = context,
                     versionCode = info.versionCode,
                     rawApkUrl = info.apkUrl,
+                                    expectedSha256 = info.apkSha256,
                     onProgress = { pct ->
                         _updateState.value = _updateState.value.copy(downloadProgress = pct)
                     },

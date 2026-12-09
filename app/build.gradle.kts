@@ -19,14 +19,12 @@ android {
         versionCode = 64004
         versionName = "6.4.4-pro"
 
-        // 전용 Private DeepOff OTA 릴리즈 채널 (신규 버전 배포 시 폰 연결 없이 앱 내 즉시 업데이트)
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://api.github.com/repos/jeongchanho0914/deepoff-releases/releases/latest\"")
-        // deepoff-releases 전용 Contents: Read-only Fine-Grained Token (만료: 2027-11-28)
-        buildConfigField("String", "UPDATE_GITHUB_TOKEN", "\"${System.getenv("UPDATE_GITHUB_TOKEN") ?: ""}\"")
+        // 공개 GitHub Releases 업데이트 채널 (토큰 없음, 로그인 없이 읽기)
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://api.github.com/repos/jeongchanho0914/deepoff-android/releases/latest\"")
         // 무음 사용자 피드백 수집 웹훅 (선택적 원격 수집용, 로컬 files/feedback/user_feedback.jsonl은 항상 자동 저장)
         buildConfigField("String", "FEEDBACK_WEBHOOK_URL", "\"\"")
-        // 설정 '이 앱 공유하기' 클릭 시 복사되는 Google Drive 다운로드 링크 (링크 보유자 전용, 비공개 저장)
-        buildConfigField("String", "SHARE_DOWNLOAD_URL", "\"https://drive.google.com/file/d/1O-mhEdlRD2dmbJVO5p3sUCIRzl0El5Kr/view?usp=sharing\"")
+        // 설정 '이 앱 공유하기' 클릭 시 복사되는 공개 릴리스 페이지 링크
+        buildConfigField("String", "SHARE_DOWNLOAD_URL", "\"https://github.com/jeongchanho0914/deepoff-android/releases/latest\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
