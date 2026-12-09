@@ -46,16 +46,6 @@ object LockStabilitySafety {
         targetPackage: String,
     ): Boolean = isOverlayCurrentlyVisible || targetPackage !in currentAllowedPackages
 
-    fun shouldSkipTopPackageCheck(
-        topPackage: String?,
-        selfPackage: String,
-        isOverlayCurrentlyVisible: Boolean,
-        withinAllowGrace: Boolean,
-    ): Boolean {
-        if (topPackage == null) return true
-        return topPackage == selfPackage && !isOverlayCurrentlyVisible && withinAllowGrace
-    }
-
     fun isTransitionFramePackage(
         packageName: String,
         dynamicHomePackage: String?,

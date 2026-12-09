@@ -137,23 +137,6 @@ class LockSafetyGapRegressionTest {
                 targetPackage = "com.google.android.deskclock",
             ),
         )
-
-        assertTrue(
-            LockStabilitySafety.shouldSkipTopPackageCheck(
-                topPackage = "pony.tothemoon.focusguard",
-                selfPackage = "pony.tothemoon.focusguard",
-                isOverlayCurrentlyVisible = false,
-                withinAllowGrace = true,
-            ),
-        )
-        assertFalse(
-            LockStabilitySafety.shouldSkipTopPackageCheck(
-                topPackage = "pony.tothemoon.focusguard",
-                selfPackage = "pony.tothemoon.focusguard",
-                isOverlayCurrentlyVisible = false,
-                withinAllowGrace = false,
-            ),
-        )
     }
 
     @Test
