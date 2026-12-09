@@ -273,7 +273,8 @@ service cloud.firestore {
          (resource.data.from == request.auth.uid && alarmSlotReusable(resource.data) &&
           validNewAlarm(request.resource.data, alarmId)));
 
-      allow delete: if isVerified() && resource.data.from == request.auth.uid;
+      // A sender may only clear finished or stale alarms, so delete-and-resend cannot outrun the recipient.
+      allow delete: if isVerified() && resource.data.from == request.auth.uid && alarmSlotReusable(resource.data);
     }
 
     match /users/{uid} {

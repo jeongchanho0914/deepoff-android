@@ -88,6 +88,8 @@ class FriendAlarmRingActivity : ComponentActivity() {
     private val queue = mutableStateListOf<String>()
     private var ringtone: Ringtone? = null
     private var steppedAsideForLock = false
+    /** Alarms the user answered here (dismissed or snoozed). Leaving the screen snoozes the rest. */
+    private val answered = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +133,7 @@ class FriendAlarmRingActivity : ComponentActivity() {
     }
 
     private fun dismiss(id: String) {
+        answered += id
         stopSound()
         store.markHandled(id)
         FriendAlarmRinger.cancelNotification(this, id)
@@ -139,6 +142,12 @@ class FriendAlarmRingActivity : ComponentActivity() {
     }
 
     private fun snooze(id: String) {
+        snoozeQuietly(id)
+        next(id)
+    }
+
+    private fun snoozeQuietly(id: String) {
+        answered += id
         stopSound()
         val plan = FriendAlarmPolicy.snooze(System.currentTimeMillis())
         store.setSnooze(id, plan.untilMs)
@@ -147,12 +156,34 @@ class FriendAlarmRingActivity : ComponentActivity() {
         FriendAlarmScheduler.schedule(this, id, plan.untilMs)
         FriendAlarmRinger.cancelNotification(this, id)
         appScope.launch { repo.setStatus(id, plan.remoteStatus) }
-        next(id)
     }
 
     private fun next(id: String) {
         queue.remove(id)
         if (queue.isNotEmpty()) startSound() else finish()
+    }
+
+    /** Idempotent: the lock overlay returns as soon as this screen is not in front, and once more on destroy. */
+    private fun restoreLockOverlay() {
+        if (!steppedAsideForLock) return
+        steppedAsideForLock = false
+        if (FriendAlarmLockPolicy.shouldRestoreAfterRing(LockScreenService.isLockOverlayActive)) {
+            startLockService(LockScreenService.ACTION_RESTORE_OVERLAY)
+        }
+    }
+
+    override fun onStop() {
+        // HOME, back, recents, another app or the screen turning off: the ring is not in front any more, so the lock
+        // must not stay open behind it. Unanswered alarms are snoozed (5 min) instead of ringing on unseen.
+        val unanswered = queue.filter { it !in answered }
+        val decision = FriendAlarmLockPolicy.onLeaveRingScreen(unanswered.size, isChangingConfigurations)
+        if (decision.snoozeUnanswered) unanswered.forEach { snoozeQuietly(it) }
+        if (decision.endRingAndRestoreLock) {
+            stopSound()
+            restoreLockOverlay()
+            if (!isFinishing) finish()
+        }
+        super.onStop()
     }
 
     private fun stepAsideLockOverlay() {
@@ -204,9 +235,7 @@ class FriendAlarmRingActivity : ComponentActivity() {
     override fun onDestroy() {
         stopSound()
         queue.forEach { store.endRinging(it) }
-        if (steppedAsideForLock && FriendAlarmLockPolicy.shouldRestoreAfterRing(LockScreenService.isLockOverlayActive)) {
-            startLockService(LockScreenService.ACTION_RESTORE_OVERLAY)
-        }
+        restoreLockOverlay()
         super.onDestroy()
     }
 }

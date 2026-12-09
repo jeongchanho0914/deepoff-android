@@ -129,10 +129,10 @@ Feature: Profile character and friend alarms
     When the recipient writes the reply, then writes it again, or writes another text
     Then only the first 일어났어요 reply is accepted
 
-  Scenario: the sender can delete an alarm and the recipient cannot
-    Given a pending alarm
-    When the recipient tries to delete it, then the sender deletes it
-    Then the recipient is refused and the sender succeeds
+  Scenario: the sender can delete a finished alarm but not a pending one, and the recipient cannot
+    Given a pending alarm, a dismissed alarm and a stale one that fired days ago
+    When the recipient and then the sender try to delete them
+    Then the recipient is refused, and the sender can delete only the dismissed and the stale one
 
   # ── c2: receiving, scheduling, dedupe (JUnit) ──
   Scenario: a pending alarm in the future is scheduled at its time
@@ -200,6 +200,11 @@ Feature: Profile character and friend alarms
     Given an active DeepOff lock and the alarm ring screen of DeepOff in front
     When the lock engine decides about that window
     Then it is not force-stopped, not sent home, and the lock overlay steps aside
+
+  Scenario: leaving the ring screen restores the lock and snoozes unanswered alarms
+    Given the lock overlay stepped aside for a ring that is still unanswered
+    When the user presses HOME, back, recents or the screen turns off
+    Then the unanswered alarms are snoozed for 5 minutes, the ring ends and the lock overlay is back at once, and rotation does not count as leaving
 
   Scenario: the lock overlay comes back when the ring ends
     Given the lock overlay stepped aside for a ring

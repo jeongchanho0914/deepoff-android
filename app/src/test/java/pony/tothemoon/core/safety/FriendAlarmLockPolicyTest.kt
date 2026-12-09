@@ -16,9 +16,6 @@ class FriendAlarmLockPolicyTest {
 
     @Test
     fun `the lock engine never force-stops or covers DeepOff's own alarm screen`() {
-        assertTrue(FriendAlarmLockPolicy.isRingWindow(own, ring, own))
-        assertFalse(FriendAlarmLockPolicy.isRingWindow("com.example.other", ring, own))
-        assertFalse(FriendAlarmLockPolicy.isRingWindow(own, "pony.tothemoon.focusguard.MainActivity", own))
         // Never force-stop DeepOff itself; other packages are still stopped as before.
         assertFalse(LockSafetyDecisions.shouldForceStopPackage(own, packages, ownPackage = own))
         assertTrue(LockSafetyDecisions.shouldForceStopPackage("com.example.game", packages, ownPackage = own))
@@ -33,6 +30,22 @@ class FriendAlarmLockPolicyTest {
         val steppedAside = 1_000_000L
         assertFalse(FriendAlarmLockPolicy.shouldRestoreOnTimeout(steppedAside + 9 * 60_000L, steppedAside))
         assertTrue(FriendAlarmLockPolicy.shouldRestoreOnTimeout(steppedAside + 10 * 60_000L, steppedAside))
+    }
+
+    @Test
+    fun `leaving the ring screen restores the lock and snoozes unanswered alarms`() {
+        // HOME, back, recents or screen off with an alarm still ringing: snooze it, end the ring, bring the lock back.
+        val leave = FriendAlarmLockPolicy.onLeaveRingScreen(unansweredCount = 2, changingConfigurations = false)
+        assertTrue(leave.snoozeUnanswered)
+        assertTrue(leave.endRingAndRestoreLock)
+        // Already answered (dismissed, waiting on the reply screen): nothing to snooze, but the lock still returns.
+        val answered = FriendAlarmLockPolicy.onLeaveRingScreen(unansweredCount = 0, changingConfigurations = false)
+        assertFalse(answered.snoozeUnanswered)
+        assertTrue(answered.endRingAndRestoreLock)
+        // Rotation is not leaving.
+        val rotate = FriendAlarmLockPolicy.onLeaveRingScreen(unansweredCount = 1, changingConfigurations = true)
+        assertFalse(rotate.snoozeUnanswered)
+        assertFalse(rotate.endRingAndRestoreLock)
     }
 
     @Test

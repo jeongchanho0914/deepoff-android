@@ -346,10 +346,18 @@ it('the reply 일어났어요 is accepted once', async () => {
   await assertFails(updateDoc(bob, { reply: '일어났어요', repliedAt: serverTimestamp() }));
 });
 
-it('the sender can delete an alarm and the recipient cannot', async () => {
+it('the sender can delete a finished alarm but not a pending one, and the recipient cannot', async () => {
   await befriend('alice', 'bob');
-  await seed([['friendAlarms/alice_0', storedAlarm('alice', 'bob')]]);
-  await assertFails(deleteDoc(alarmRef(userDb('bob'), 'alice')));
-  await assertFails(deleteDoc(alarmRef(userDb('carol'), 'alice')));
-  await assertSucceeds(deleteDoc(alarmRef(userDb('alice'), 'alice')));
+  await seed([
+    ['friendAlarms/alice_0', storedAlarm('alice', 'bob')],
+    ['friendAlarms/alice_1', storedAlarm('alice', 'bob', { status: 'dismissed', statusAt: Timestamp.now() })],
+    ['friendAlarms/alice_2', storedAlarm('alice', 'bob', { fireAt: Timestamp.fromMillis(Date.now() - 3 * DAY) })],
+  ]);
+  await assertFails(deleteDoc(alarmRef(userDb('bob'), 'alice', 0)));
+  await assertFails(deleteDoc(alarmRef(userDb('bob'), 'alice', 1)));
+  await assertFails(deleteDoc(alarmRef(userDb('carol'), 'alice', 1)));
+  // Pending: the sender cannot delete and resend in a loop.
+  await assertFails(deleteDoc(alarmRef(userDb('alice'), 'alice', 0)));
+  await assertSucceeds(deleteDoc(alarmRef(userDb('alice'), 'alice', 1)));
+  await assertSucceeds(deleteDoc(alarmRef(userDb('alice'), 'alice', 2)));
 });
