@@ -1,0 +1,50 @@
+package pony.tothemoon.focusguard.ui.screens.model
+
+import pony.tothemoon.core.safety.EmergencyUnlockPolicy
+import pony.tothemoon.core.safety.EmergencyUnlockSettings
+import pony.tothemoon.core.safety.EmergencyUnlockState
+import pony.tothemoon.focusguard.ui.components.formatDuration
+
+/** The bottom of the lock screen: the hold-to-unlock button, or one line when emergency unlock is off. */
+sealed interface EmergencyControl {
+    data class Hold(val holdMs: Long, val label: String) : EmergencyControl
+    data class Off(val line: String, val hint: String) : EmergencyControl
+}
+
+/** Always reachable from the lock and wait screens, whatever the settings (DESIGN.md §7). */
+enum class AlwaysOpen(val label: String) { EMERGENCY_CALL("긴급전화"), PHONE("전화"), ALARM("알람") }
+
+data class WaitScreenModel(val clock: String, val line: String, val chip: String, val ready: Boolean, val action: String)
+
+object LockOverlayDisplay {
+    fun control(settings: EmergencyUnlockSettings): EmergencyControl =
+        if (settings.enabled) {
+            EmergencyControl.Hold(EmergencyUnlockPolicy.HOLD_MS, "길게 눌러 일찍 풀기")
+        } else {
+            EmergencyControl.Off("긴급 해제를 꺼 두었어요", "(설정에서 켤 수 있어요)")
+        }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun alwaysOpen(settings: EmergencyUnlockSettings, waiting: Boolean): List<AlwaysOpen> = AlwaysOpen.entries.toList()
+
+    fun waitScreen(state: EmergencyUnlockState, waitMinutes: Int): WaitScreenModel {
+        val ready = state == EmergencyUnlockState.Ready
+        val remaining = (state as? EmergencyUnlockState.Waiting)?.remainingMs ?: if (ready) 0L else waitMinutes * 60_000L
+        return WaitScreenModel(
+            clock = countdown(remaining),
+            line = if (ready) "기다림이 끝났어요" else "${formatDuration(waitMinutes)}이 지나면 풀려요",
+            chip = formatDuration(waitMinutes),
+            ready = ready,
+            action = if (ready) "지금 풀기" else "계속 집중하기",
+        )
+    }
+
+    /** "42:17" under an hour, "1:02:03" above; never negative. */
+    fun countdown(ms: Long): String {
+        val total = (ms.coerceAtLeast(0L) + 999L) / 1000L
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) "$h:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}" else "$m:${s.toString().padStart(2, '0')}"
+    }
+}
