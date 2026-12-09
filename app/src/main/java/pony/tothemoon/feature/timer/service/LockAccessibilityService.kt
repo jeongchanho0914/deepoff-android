@@ -35,6 +35,7 @@ import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.ShortFormPlatform
 import pony.tothemoon.core.model.TimerInfo
 import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.LockStabilitySafety
 import pony.tothemoon.core.safety.LockSystemPackageResolver
 import pony.tothemoon.core.safety.SystemPackageSnapshot
 import pony.tothemoon.core.usage.AppUsageCalculator
@@ -103,6 +104,8 @@ class LockAccessibilityService : AccessibilityService() {
     private var desiredGrayscaleActive: Boolean = false
     @Volatile
     private var lastFullScreenGrayscaleEnabled: Boolean = false
+    @Volatile
+    private var lastPowerMenuSeenAtMs: Long = 0L
     private val screenOffReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
             when (intent?.action) {
@@ -267,9 +270,15 @@ class LockAccessibilityService : AccessibilityService() {
         LockSafetyDecisions.isCallUiPackage(packageName, packages) ||
             LockSafetyDecisions.isInputMethodPackage(packageName, packages)
 
-    private fun visibleNodeClassNames(root: AccessibilityNodeInfo?): List<String> {
-        if (root == null || !root.isVisibleToUser) return emptyList()
-        val result = mutableListOf<String>()
+    private data class VisibleNodeMetadata(
+        val classNames: MutableList<String> = mutableListOf(),
+        val viewIds: MutableList<String> = mutableListOf(),
+        val texts: MutableList<String> = mutableListOf(),
+    )
+
+    private fun collectVisibleNodeMetadata(root: AccessibilityNodeInfo?): VisibleNodeMetadata {
+        val metadata = VisibleNodeMetadata()
+        if (root == null || !root.isVisibleToUser) return metadata
         val pending = ArrayDeque<AccessibilityNodeInfo>()
         pending.add(root)
         var visited = 0
@@ -277,24 +286,35 @@ class LockAccessibilityService : AccessibilityService() {
             val node = pending.removeFirst()
             visited++
             if (!node.isVisibleToUser) continue
-            node.className?.toString()?.let(result::add)
+            node.className?.toString()?.let(metadata.classNames::add)
+            node.viewIdResourceName?.takeIf { it.isNotBlank() }?.let(metadata.viewIds::add)
+            node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(metadata.texts::add)
+            node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(metadata.texts::add)
             for (index in 0 until node.childCount) {
                 node.getChild(index)?.let(pending::addLast)
             }
         }
-        return result
+        return metadata
     }
 
     private fun isKeyguardBouncerOrBiometricEvent(event: AccessibilityEvent, pkg: String): Boolean {
         if (isPowerMenuEvent(event, pkg)) return false
-        val visibleClasses = visibleNodeClassNames(runCatching { rootInActiveWindow }.getOrNull()).toMutableList()
+        val metadata = collectVisibleNodeMetadata(runCatching { rootInActiveWindow }.getOrNull())
         runCatching { event.source }
             .getOrNull()
             ?.takeIf { it.isVisibleToUser }
-            ?.className
-            ?.toString()
-            ?.let(visibleClasses::add)
-        return LockSafetyDecisions.shouldExemptKeyguardEvent(pkg, visibleClasses)
+            ?.let { source ->
+                source.className?.toString()?.let(metadata.classNames::add)
+                source.viewIdResourceName?.takeIf { it.isNotBlank() }?.let(metadata.viewIds::add)
+                source.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(metadata.texts::add)
+                source.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(metadata.texts::add)
+            }
+        return LockSafetyDecisions.shouldExemptKeyguardEvent(
+            packageName = pkg,
+            visibleNodeClassNames = metadata.classNames,
+            visibleViewIds = metadata.viewIds,
+            visibleTexts = metadata.texts,
+        )
     }
 
     private fun isGeminiAssistantActivity(pkg: String, eventCls: String, allowedApps: Set<String>): Boolean {
@@ -310,7 +330,10 @@ class LockAccessibilityService : AccessibilityService() {
         if (!LockSafetyDecisions.shouldProcessAccessibilityEvent(powerManager?.isInteractive == true)) return
         val pkg = event.packageName?.toString() ?: return
         val systemPackages = currentSystemPackages()
-        if (LockSafetyDecisions.shouldPassThroughPowerMenu(isPowerMenuEvent(event, pkg))) return
+        if (LockSafetyDecisions.shouldPassThroughPowerMenu(isPowerMenuEvent(event, pkg))) {
+            lastPowerMenuSeenAtMs = System.currentTimeMillis()
+            return
+        }
         val isKeyguardLocked = keyguardManager?.isKeyguardLocked == true
         if (isKeyguardLocked) {
             if (!snapshot.settings.fullScreenGrayscaleEnabled) {
@@ -355,10 +378,17 @@ class LockAccessibilityService : AccessibilityService() {
             syncLowStimulusOverlay(pkg, lastForegroundCls, snap)
             LowStimulusOverlay.hide(this)
             if (activeTimer != null && !isPomodoroBreak && activeTimer.lockType == LockType.PHONE_LOCK) {
-                if (isCallUi) {
-                    LockScreenService.requestAllowCallOverlay(this, pkg)
-                } else {
-                    LockScreenService.requestAllowSystemPackageOverlay(this, pkg)
+                val shouldRequestOverlayAllow = LockStabilitySafety.shouldRequestTemporaryOverlayAllow(
+                    isOverlayCurrentlyVisible = LockScreenService.isOverlayCurrentlyVisible,
+                    currentAllowedPackages = LockScreenService.currentTemporaryAllowedPackages,
+                    targetPackage = pkg,
+                ) || (isCallUi && !LockScreenService.isPhoneCallActive)
+                if (shouldRequestOverlayAllow) {
+                    if (isCallUi) {
+                        LockScreenService.requestAllowCallOverlay(this, pkg)
+                    } else {
+                        LockScreenService.requestAllowSystemPackageOverlay(this, pkg)
+                    }
                 }
             }
             return
@@ -571,7 +601,7 @@ class LockAccessibilityService : AccessibilityService() {
             val isRecentsOrEdgeUi = isExplicitRecents ||
                 (LockSafetyDecisions.isHomeLauncherPackage(pkg, systemPackages) &&
                     !rootIsAllowedApp &&
-                    !AllowedAppSessionTracker.isTransitionFrameAllowed(pkg))
+                    !AllowedAppSessionTracker.isTransitionFrameAllowed(pkg, systemPackages.homeLauncherPackage))
             if (isRecentsOrEdgeUi) {
                 if (!LockScreenService.isPhoneCallActive) {
                     restoreLockOverlayBeforeHome(performHome = false)
@@ -588,10 +618,20 @@ class LockAccessibilityService : AccessibilityService() {
         // 1. 초고속 철벽 모드 (폰 잠금·바보폰 모드 중 상단바/알림창 차단; 실제 통화 중만 예외)
         // 단, 허용 앱 내부에서는 일반 시계/배터리/네비바 갱신(TYPE_WINDOW_CONTENT_CHANGED)은 무시하고
         // 실제 알림창/퀵설정 패널이 열릴 때만 차단하여 허용 앱 튕김을 방지한다.
+        val powerMenuWindowVisible = isPowerMenuWindowVisible()
+        if (powerMenuWindowVisible) {
+            lastPowerMenuSeenAtMs = System.currentTimeMillis()
+        }
         val shouldBlockStatusBar = (isPhoneLockActive || isDumbPhoneActive) &&
             !LockScreenService.isPhoneCallActive &&
             snap.settings.ironWallEnabled
-        if (shouldBlockStatusBar && pkg in SYSTEM_UI_PACKAGES) {
+        if (shouldBlockStatusBar &&
+            LockStabilitySafety.shouldDismissSystemUiShade(
+                packageName = pkg,
+                systemUiPackages = SYSTEM_UI_PACKAGES,
+                isPowerMenuActive = powerMenuWindowVisible,
+            )
+        ) {
             val inAllowedSession = AllowedAppSessionTracker.state != AllowedAppSessionTracker.State.LOCKED ||
                 AllowedAppSessionTracker.isWithinLaunchGrace()
             val isShadeOrQsOpen = !inAllowedSession ||
@@ -625,9 +665,14 @@ class LockAccessibilityService : AccessibilityService() {
         }
 
         // 2. 폰 잠금 활성 중 비허용 앱/홈/설정 즉시 차단 (뽀모도로 휴식 중에는 건너뜀)
+        val powerMenuRecent = powerMenuWindowVisible ||
+            (System.currentTimeMillis() - lastPowerMenuSeenAtMs) < POWER_MENU_FOLLOW_UP_WINDOW_MS
         if (activeTimer != null && !isPomodoroBreak && activeTimer.lockType == LockType.PHONE_LOCK) {
+            if (LockStabilitySafety.shouldPassThroughProtectionForPowerMenu(pkg, powerMenuRecent)) {
+                return
+            }
             // 허용 앱 콜드 스타트 전환 프레임(런처/대상 앱 본인)만 통과; 비허용 앱은 0초 지연으로 즉시 차단!
-            if (AllowedAppSessionTracker.isTransitionFrameAllowed(pkg)) {
+            if (AllowedAppSessionTracker.isTransitionFrameAllowed(pkg, systemPackages.homeLauncherPackage)) {
                 return
             }
             // 실제 통화 중 UI, 키보드(IME), Force OTA, Shizuku 권한 요청 팝업은 상태 머신을 깨지 않고 투명 허용
@@ -676,6 +721,9 @@ class LockAccessibilityService : AccessibilityService() {
 
         // 3. 바보폰 모드 이탈 방지 (단조 시계 기반 만료 시 자동 해제)
         if (snap.settings.dumbPhoneModeEnabled && activeTimer == null) {
+            if (LockStabilitySafety.shouldPassThroughProtectionForPowerMenu(pkg, powerMenuRecent)) {
+                return
+            }
             if (!snap.settings.isDumbPhoneActive()) {
                 scope.launch { appSettingPreference.setDumbPhoneMode(false) }
                 return
@@ -1104,7 +1152,7 @@ class LockAccessibilityService : AccessibilityService() {
                     nowMs < allowForceOtaInstallerUntilMs &&
                     !isWindowUninstaller(w)
                 val helperAllowed = AllowedAppSessionTracker.state != AllowedAppSessionTracker.State.LOCKED &&
-                    AllowedAppSessionTracker.isSystemHelperPackage(this, wPkg)
+                    AllowedAppSessionTracker.isSystemHelperPackage(this, wPkg, systemPackages.homeLauncherPackage)
                 val allowed = wPkg in snap.settings.allowedApps ||
                     wPkg in tempAllowed ||
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(wPkg) ||
@@ -1136,7 +1184,7 @@ class LockAccessibilityService : AccessibilityService() {
                     nowMs < allowForceOtaInstallerUntilMs &&
                     !isWindowUninstaller(w)
                 val helperAllowed = AllowedAppSessionTracker.state != AllowedAppSessionTracker.State.LOCKED &&
-                    AllowedAppSessionTracker.isSystemHelperPackage(this, wPkg)
+                    AllowedAppSessionTracker.isSystemHelperPackage(this, wPkg, systemPackages.homeLauncherPackage)
                 val allowed = wPkg in snap.settings.allowedApps ||
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(wPkg) ||
                     LockSafetyDecisions.isAlwaysAllowedPackage(wPkg, systemPackages) ||
@@ -1729,13 +1777,39 @@ class LockAccessibilityService : AccessibilityService() {
         val visibleText = buildList {
             event.text?.forEach { add(it.toString()) }
             event.contentDescription?.toString()?.let(::add)
+            runCatching { event.source }.getOrNull()?.takeIf { it.isVisibleToUser }?.let { source ->
+                source.text?.toString()?.let(::add)
+                source.contentDescription?.toString()?.let(::add)
+            }
             addAll(visibleNodeText(runCatching { rootInActiveWindow }.getOrNull()))
         }
-        return LockSafetyDecisions.isPowerMenuEvent(
-            packageName = pkg,
-            className = event.className?.toString().orEmpty(),
-            visibleText = visibleText,
-        )
+        if (LockSafetyDecisions.isPowerMenuEvent(
+                packageName = pkg,
+                className = event.className?.toString().orEmpty(),
+                visibleText = visibleText,
+            )
+        ) {
+            return true
+        }
+        return isPowerMenuWindowVisible()
+    }
+
+    private fun isPowerMenuWindowVisible(): Boolean {
+        val activeWindows = runCatching { windows }.getOrNull().orEmpty()
+        for (window in activeWindows) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            if (!root.isVisibleToUser) continue
+            val wPkg = root.packageName?.toString() ?: continue
+            if (!LockSafetyDecisions.isPowerMenuPackage(wPkg)) continue
+            val meta = collectVisibleNodeMetadata(root)
+            val matched = LockSafetyDecisions.isPowerMenuEvent(
+                packageName = wPkg,
+                className = meta.classNames.joinToString(" "),
+                visibleText = meta.texts,
+            )
+            if (matched) return true
+        }
+        return false
     }
 
     private fun visibleNodeText(root: AccessibilityNodeInfo?): List<String> {
@@ -1950,6 +2024,7 @@ class LockAccessibilityService : AccessibilityService() {
             "miui.systemui.plugin",
         )
         private const val SYSTEM_PACKAGE_REFRESH_MS = 30_000L
+        private const val POWER_MENU_FOLLOW_UP_WINDOW_MS = 5_000L
         private const val MAX_VISIBLE_NODE_SCAN = 2_000
         private val SETTINGS_PACKAGES = setOf(
             "com.android.settings",

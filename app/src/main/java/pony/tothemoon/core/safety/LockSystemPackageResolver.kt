@@ -12,9 +12,16 @@ object LockSystemPackageResolver {
     fun resolve(context: Context): SystemPackageSnapshot {
         val packageManager = context.packageManager
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val homePackage = runCatching {
+        val resolvedHome = runCatching {
             packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
                 ?.activityInfo?.packageName
+        }.getOrNull()
+        val homePackage = resolvedHome?.takeIf {
+            it != "android" && it != context.packageName
+        } ?: runCatching {
+            packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull { it != "android" && it != context.packageName }
         }.getOrNull()
         val defaultDialer = runCatching {
             context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
@@ -34,7 +41,7 @@ object LockSystemPackageResolver {
         for (action in alarmActions) {
             val intent = Intent(action)
             runCatching {
-                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
                     .mapNotNullTo(alarmPackages) { it.activityInfo?.packageName }
             }
         }

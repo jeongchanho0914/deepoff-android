@@ -110,3 +110,38 @@ Feature: 잠금 엔진의 절전, 통화·알람 통과, 재부팅 안정성
     When DeepOff가 흑백을 적용하고 나중에 복구해요
     Then DeepOff가 바꾼 상태만 원래 값으로 돌려요
 
+  Scenario: keyguardExcludesNonAuthenticationSystemUiViewsAndDetectsVisibleQuickSettingsIds
+    Given 화면에 KeyguardStatusBarView와 보이는 빠른 설정 뷰 ID가 함께 있어요
+    When 키가드 예외 여부를 판정해요
+    Then 비인증 Keyguard 뷰와 빠른 설정 패널을 키가드 인증 예외로 허용하지 않아요
+
+  Scenario: powerMenuFollowUpAndDialogEventsBypassShadeAndLockSections
+    Given 폰 잠금 또는 바보폰 보호가 활성화되어 있고 전원 메뉴가 열려 있어요
+    When SystemUI 또는 전원 다이얼로그의 후속 이벤트가 들어와요
+    Then 상단바 닫기와 잠금 차단 단계가 전원 메뉴를 닫거나 덮지 않고 통과해요
+
+  Scenario: nullCallStateAloneDoesNotMarkPhoneCallActiveAndRepeatedOverlayAllowIsDeduped
+    Given READ_PHONE_STATE 권한이 없고 통화 또는 알람 UI가 이미 오버레이를 숨기고 있어요
+    When 빈 패키지로 통화 허용 요청이 오거나 같은 통화·알람 패키지의 이벤트가 반복돼요
+    Then null callState만으로 통화 중으로 간주하지 않고 중복 허용 요청을 건너뛰어요
+
+  Scenario: pomodoroBreakRestartCreatesNonBlockingBannerParamsBeforeAttach
+    Given 앱이 뽀모도로 휴식 단계에서 오버레이를 처음 생성해요
+    When addView 호출 전 창 레이아웃 사양을 계산해요
+    Then 전체 화면 터치 차단 대신 포커스 없는 상단 배너 크기와 플래그를 생성해요
+
+  Scenario: alarmReceiverOuterSafetyCatchesUnexpectedActionExceptions
+    Given 예약 알람 외의 리시버 액션 처리 중 예외가 발생해요
+    When 비동기 리시버 안전 래퍼가 실행돼요
+    Then CancellationException을 제외한 예외를 잡아 크래시하지 않고 오류를 기록해요
+
+  Scenario: failedDaltonizerApplyDoesNotRecordOriginalState
+    Given WRITE_SECURE_SETTINGS 권한 부족 등으로 시스템 흑백 적용이 실패해요
+    When 이후 복구 호출이 실행돼요
+    Then 원래 달토나이저 상태를 저장하지 않아 사용자의 색상 보정 설정을 덮어쓰지 않아요
+
+  Scenario: emergencyDialerLaunchFailuresDoNotHideOverlay
+    Given 긴급 통화 액티비티 실행이 실패해요
+    When 긴급 통화 전환 후 오버레이 숨김 여부를 결정해요
+    Then 실행 실패 시 잠금 오버레이를 숨기지 않아요
+

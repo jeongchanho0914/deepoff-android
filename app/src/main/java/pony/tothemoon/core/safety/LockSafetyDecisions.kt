@@ -62,12 +62,27 @@ object LockSafetyDecisions {
     )
 
     private val KEYGUARD_CLASS_PARTS = listOf(
-        "Keyguard", "Bouncer", "Biometric", "PinView", "PatternView", "PasswordView",
-        "AuthContainer", "LockScreen", "AOD",
+        "Bouncer", "Biometric", "PinView", "PatternView", "PasswordView",
+        "AuthContainer", "KeyguardSecurity", "KeyguardHost", "KeyguardInput",
+        "KeyguardPin", "KeyguardPattern", "KeyguardPassword",
+        "KeyguardSimPin", "KeyguardSimPuk", "KeyguardAbsKeyInput", "KeyguardBiometric",
+    )
+
+    private val NON_AUTH_KEYGUARD_CLASS_PARTS = listOf(
+        "KeyguardStatusBar", "KeyguardClock", "KeyguardSlice",
+        "KeyguardIndication", "KeyguardBottomArea",
     )
 
     private val QUICK_SETTINGS_CLASS_PARTS = listOf(
         "QuickSettings", "QSPanel", "QSTile", "BrightnessMirror",
+    )
+
+    private val QUICK_SETTINGS_VIEW_ID_PARTS = listOf(
+        "quick_settings", "qs_panel", "qs_container", "qs_tile", "brightness_mirror", "qs_pager",
+    )
+
+    private val QUICK_SETTINGS_TEXT_PARTS = listOf(
+        "빠른 설정", "Quick settings", "비행기 탑승 모드", "Airplane mode", "모바일 데이터", "Mobile data",
     )
 
     private val FORCE_STOP_EXACT_EXEMPTIONS = CALL_UI_PACKAGES + ALARM_PACKAGES + POWER_MENU_PACKAGES + setOf(
@@ -124,26 +139,39 @@ object LockSafetyDecisions {
 
     fun shouldPassThroughPowerMenu(isPowerMenuEvent: Boolean): Boolean = isPowerMenuEvent
 
-    fun hasVisibleQuickSettings(visibleNodeClassNames: Iterable<String>): Boolean =
+    fun hasVisibleQuickSettings(
+        visibleNodeClassNames: Iterable<String>,
+        visibleViewIds: Iterable<String> = emptyList(),
+        visibleTexts: Iterable<String> = emptyList(),
+    ): Boolean =
         visibleNodeClassNames.any { className ->
             QUICK_SETTINGS_CLASS_PARTS.any { className.contains(it, ignoreCase = true) }
-        }
+        } ||
+            visibleViewIds.any { viewId ->
+                QUICK_SETTINGS_VIEW_ID_PARTS.any { viewId.contains(it, ignoreCase = true) }
+            } ||
+            visibleTexts.any { text ->
+                QUICK_SETTINGS_TEXT_PARTS.any { text.contains(it, ignoreCase = true) }
+            }
 
     fun hasVisibleKeyguardAuthentication(visibleNodeClassNames: Iterable<String>): Boolean =
         visibleNodeClassNames.any { className ->
-            KEYGUARD_CLASS_PARTS.any { className.contains(it, ignoreCase = true) }
+            NON_AUTH_KEYGUARD_CLASS_PARTS.none { className.contains(it, ignoreCase = true) } &&
+                KEYGUARD_CLASS_PARTS.any { className.contains(it, ignoreCase = true) }
         }
 
     fun shouldExemptKeyguardEvent(
         packageName: String,
         visibleNodeClassNames: Iterable<String>,
+        visibleViewIds: Iterable<String> = emptyList(),
+        visibleTexts: Iterable<String> = emptyList(),
     ): Boolean {
         if (isKeyguardSurfacePackage(packageName)) return true
         if (packageName == "com.samsung.android.biometrics.app.setting" ||
             packageName == "com.android.systemui.biometrics"
         ) return visibleNodeClassNames.any()
         if (packageName != "com.android.systemui" && packageName != "miui.systemui.plugin") return false
-        return !hasVisibleQuickSettings(visibleNodeClassNames) &&
+        return !hasVisibleQuickSettings(visibleNodeClassNames, visibleViewIds, visibleTexts) &&
             hasVisibleKeyguardAuthentication(visibleNodeClassNames)
     }
 
