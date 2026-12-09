@@ -3,7 +3,8 @@ Feature: 계정과 친구 데이터 보안
   친구만 사용 기록이 든 프로필을 읽으며, 앱 이름은 서버에 보내지 않는다.
   아이디와 친구 코드는 한 사람이 둘 이상 가질 수 없고, 기존 사용자의 어긋난 데이터도 동기화를 막지 않는다.
 
-  # ── Firestore 규칙 (firestore-tests/test/firestore-rules.test.cjs) ──
+  # Firestore 규칙 시나리오: firestore-tests/test/firestore-rules.test.cjs 의 같은 제목 테스트로 실행해요.
+  # Android(JUnit) 시나리오는 security-android.feature 에 있어요.
 
   Scenario: 이메일 인증이 안 된 사용자는 Firestore에 쓸 수 없다
     Given Firebase 이메일 인증이 완료되지 않은 사용자와 같은 요청을 보내는 인증된 사용자
@@ -85,75 +86,3 @@ Feature: 계정과 친구 데이터 보안
     Given 인증된 사용자의 프로필이 있고 일반 갱신은 허용된다
     When 프로필에 currentAppName 또는 topApps를 기록하면
     Then Firestore 규칙이 쓰기를 거부하고 예전 필드는 삭제해야만 갱신된다
-
-  # ── Android 단위 테스트 (JVM JUnit) ──
-
-  Scenario: 새 비밀번호는 여덟 글자 이상이어야 한다
-    Given 가입 화면에서 새 비밀번호를 입력한다
-    When 일곱 글자와 여덟 글자를 각각 확인하면
-    Then 여덟 글자부터 통과한다
-
-  Scenario: 로그인 입력은 이메일만 허용한다
-    Given 로그인 화면에 아이디나 이메일을 입력한다
-    When 입력을 정규화하면
-    Then 이메일 형식만 소문자로 통과하고 아이디 형식은 거부된다
-
-  Scenario: 인증 대기 중 로그인 자격 증명은 바꿀 수 있다
-    Given 인증 대기 중인 계정이 앱에 남아 있다
-    When 로그인 모드와 가입 모드에서 입력 가능 여부를 확인하면
-    Then 로그인 모드에서는 이메일과 비밀번호를 고칠 수 있다
-
-  Scenario: 인증 메일을 보낸 적 없는 계정은 보내기 버튼이 바로 열려 있다
-    Given 업데이트 전부터 로그인해 있던 인증 안 된 계정
-    When 인증 안내 패널을 열면
-    Then 메일을 확인하라는 거짓 안내와 재전송 대기 없이 보내기 버튼이 바로 열린다
-
-  Scenario: 겹치는 레거시 사용자 이름은 클라이언트가 지우고 새 이름을 쓴다
-    Given 프로필의 예전 username을 다른 사용자가 소유한다
-    When 클라이언트가 쓸 사용자 이름을 정하면
-    Then 예전 이름은 버리고 비어 있는 새 이름을 등록하며 없으면 이름 없이 프로필을 쓴다
-
-  Scenario: 내가 이미 가진 사용자 이름은 그대로 둔다
-    Given 사용자 이름 문서를 내가 이미 소유한다
-    When 클라이언트가 쓸 사용자 이름을 정하면
-    Then 이름을 유지한다
-
-  Scenario: 아무도 쓰지 않는 사용자 이름은 같은 배치에서 등록한다
-    Given 사용자 이름 문서가 아직 없다
-    When 클라이언트가 쓸 사용자 이름을 정하면
-    Then 프로필과 같은 배치에서 등록하고 잘못된 형식은 조회하지 않는다
-
-  Scenario: 가입 때 이미 쓰는 사용자 이름은 사용할 수 없다
-    Given 가입 화면에서 사용자 이름을 사전 확인한다
-    When 이름 문서가 있거나 규칙이 읽기를 거부하면
-    Then 사용할 수 없는 이름으로 본다
-
-  Scenario: 가입 아이디를 얻지 못하면 사용자에게 알린다
-    Given 가입할 때 정한 아이디가 있다
-    When 인증 뒤 첫 프로필 쓰기가 아이디 없이 끝나면
-    Then 사용자에게 이미 사용 중이라고 알린다
-
-  Scenario: 프로필 동기화 payload에는 앱 이름이 없다
-    Given 프로필 payload를 만든다
-    When 키를 확인하면
-    Then currentAppName과 topApps가 없다
-
-  Scenario: 친구 순위 동기화는 앱 이름을 보내지 않고 예전 값을 지운다
-    Given 범위를 벗어난 값이 섞인 동기화 입력
-    When syncFocusStats가 쓰는 payload를 만들면
-    Then 앱 이름 필드는 삭제 표시뿐이고 상태는 범주만 보내며 숫자는 범위로 줄어든다
-
-  Scenario: 생성된 친구 코드는 여덟 자리의 모호하지 않은 문자만 쓴다
-    Given 친구 코드를 생성한다
-    When 여러 번 만들어 확인하면
-    Then 모두 형식 검사를 통과한다
-
-  Scenario: 친구 코드 모양은 규칙과 같은 글자 집합으로 따로 확인한다
-    Given 규칙이 받아들이는 정규식을 따로 적어 둔다
-    When 생성된 코드를 그 정규식으로 확인하면
-    Then 모두 일치하고 0 1 I O는 글자 집합에 없다
-
-  Scenario: 짧거나 모호한 친구 코드는 형식 검사를 통과하지 못한다
-    Given 짧거나 길거나 소문자이거나 모호한 문자가 섞인 코드
-    When 형식을 검사하면
-    Then 모두 거부되고 올바른 코드만 통과한다

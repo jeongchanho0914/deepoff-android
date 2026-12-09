@@ -12,7 +12,7 @@ Each Gherkin scenario in `docs/specs/<node>.feature` maps to one test with the s
 npx firebase-tools@latest emulators:exec --only firestore --project demo-deepoff "npm test --prefix firestore-tests"
 ```
 
-에뮬레이터 테스트는 `docs/specs/security.feature`의 규칙 시나리오를 같은 제목의 테스트로 실행합니다. 규칙을 약하게 만든 복사본으로 돌리는 방법은 `firestore-tests/README.md`를 보세요.
+에뮬레이터 테스트는 `docs/specs/security.feature`의 규칙 시나리오(JUnit은 `security-android.feature`)를 같은 제목의 테스트로 실행합니다. 규칙을 약하게 만든 복사본으로 돌리는 방법은 `firestore-tests/README.md`를 보세요.
 
 ## Android 단위 테스트
 
