@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "724627496945",
+    "project_id": "deepoff-app-2026",
+    "storage_bucket": "deepoff-app-2026.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:724627496945:android:518ada5ad72c4e6286ee50",
+        "android_client_info": {
+          "package_name": "pony.tothemoon.focusguard"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "724627496945-s8vd970mjv9v1mhauo013qnth4m6mha6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "pony.tothemoon.focusguard",
+            "certificate_hash": "a5fdd87430a1c14ea5eb82538463e1607b8f638a"
+          }
+        },
+        {
+          "client_id": "724627496945-dgd1pspjttultllmpbtcp3qv9itk4qpf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD7o_qLY3Wz4tyeqDB6doUn9uG4G2O4K3Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "724627496945-dgd1pspjttultllmpbtcp3qv9itk4qpf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

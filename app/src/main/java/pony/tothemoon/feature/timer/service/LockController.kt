@@ -1,0 +1,167 @@
+package pony.tothemoon.feature.timer.service
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import pony.tothemoon.app_lock.AppLockService
+import pony.tothemoon.core.alarm.LockScheduler
+import pony.tothemoon.core.database.LockUsageDao
+import pony.tothemoon.core.database.LockUsageEntity
+import pony.tothemoon.core.datastore.AppSettingPreference
+import pony.tothemoon.core.datastore.TimerPreference
+import pony.tothemoon.core.model.LockType
+import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.focusguard.MainActivity
+import pony.tothemoon.focusguard.widget.DeepOffWidgetProvider
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class LockController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val timerPreference: TimerPreference,
+    private val appSettingPreference: AppSettingPreference,
+    private val lockUsageDao: LockUsageDao,
+    private val lockScheduler: LockScheduler,
+    private val json: Json,
+) {
+    suspend fun startLock(timerInfo: TimerInfo) {
+        if (!timerInfo.isActive()) return
+        timerPreference.saveActiveTimer(timerInfo)
+        when (timerInfo.lockType) {
+            LockType.PHONE_LOCK -> {
+                context.stopService(Intent(context, AppLockService::class.java))
+                if (Settings.canDrawOverlays(context)) {
+                    ContextCompat.startForegroundService(
+                        context,
+                        Intent(context, LockScreenService::class.java),
+                    )
+                }
+            }
+            LockType.APP_LOCK -> {
+                context.stopService(Intent(context, LockScreenService::class.java))
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, AppLockService::class.java),
+                )
+            }
+        }
+        DeepOffWidgetProvider.updateAllWidgets(context)
+    }
+
+    suspend fun restoreActiveLock(timerInfo: TimerInfo) {
+        if (!timerInfo.isActive()) {
+            completeLock(timerInfo, recordUsage = true)
+            return
+        }
+        startLock(timerInfo)
+    }
+
+    /**
+     * 앱 잠금 도중 전체 폰 잠금으로 상향 전환 (역전환 불가).
+     */
+    suspend fun upgradeToPhoneLock() {
+        val current = timerPreference.activeTimerFlow.first() ?: return
+        if (current.lockType == LockType.PHONE_LOCK) return
+        val upgraded = current.copy(lockType = LockType.PHONE_LOCK)
+        startLock(upgraded)
+    }
+
+    /**
+     * 타이머 완료 시 기록을 저장하고 활성 타이머를 해제하되,
+     * 수고했어요 응원 화면을 보여주기 위해 LockScreenService 오버레이는 사용자가 '확인'을 누를 때까지 유지합니다.
+     */
+    suspend fun finishTimerKeepingOverlay(timerInfo: TimerInfo) {
+        timerPreference.saveActiveTimer(null)
+        context.stopService(Intent(context, AppLockService::class.java))
+        lockUsageDao.insert(
+            LockUsageEntity(
+                startAt = timerInfo.startWallTimeMs,
+                endAt = System.currentTimeMillis(),
+                blackApps = json.encodeToString(timerInfo.blockedApps),
+                lockTrigger = timerInfo.lockTrigger.name,
+            ),
+        )
+        DeepOffWidgetProvider.updateAllWidgets(context)
+    }
+
+    suspend fun completeLock(timerInfo: TimerInfo? = null, recordUsage: Boolean = true) {
+        val target = timerInfo ?: timerPreference.activeTimerFlow.first()
+        timerPreference.saveActiveTimer(null)
+        context.stopService(Intent(context, LockScreenService::class.java))
+        context.stopService(Intent(context, AppLockService::class.java))
+        if (recordUsage && target != null) {
+            lockUsageDao.insert(
+                LockUsageEntity(
+                    startAt = target.startWallTimeMs,
+                    endAt = System.currentTimeMillis(),
+                    blackApps = json.encodeToString(target.blockedApps),
+                    lockTrigger = target.lockTrigger.name,
+                ),
+            )
+        }
+        DeepOffWidgetProvider.updateAllWidgets(context)
+    }
+
+    /**
+     * 긴급 해제: 미션 통과 시 일시 해제 후 설정된 lockAgainMinutes가 지나면 자동 재잠금 예약.
+     */
+    suspend fun emergencyDismiss() {
+        val settings = appSettingPreference.settingsFlow.first()
+        context.stopService(Intent(context, LockScreenService::class.java))
+        context.stopService(Intent(context, AppLockService::class.java))
+        if (settings.lockAgainMinutes > 0) {
+            lockScheduler.scheduleReactivate(settings.lockAgainMinutes)
+        } else {
+            timerPreference.saveActiveTimer(null)
+        }
+        DeepOffWidgetProvider.updateAllWidgets(context)
+    }
+
+    /**
+     * 원격 복구 해제: 지정된 보호 대상("all", "phone_lock", "app_lock", "dumb_phone", "block_lock" 등)을 해제하고
+     * 실행 중인 잠금 서비스와 허용 앱 세션 상태를 정리한 뒤 위젯을 갱신한다.
+     */
+    suspend fun remoteRecoveryUnlock(targets: Set<String> = setOf("all")) {
+        appSettingPreference.clearProtectionLocksForRemoteRecovery(targets)
+        val unlockAll = "all" in targets
+        val unlockPhoneLock = unlockAll || "phone_lock" in targets
+        val unlockAppLock = unlockAll || "app_lock" in targets
+
+        val activeTimer = timerPreference.activeTimerFlow.first()
+        if (unlockAll ||
+            (unlockPhoneLock && activeTimer?.lockType == LockType.PHONE_LOCK) ||
+            (unlockAppLock && activeTimer?.lockType == LockType.APP_LOCK)
+        ) {
+            timerPreference.saveActiveTimer(null)
+        }
+
+        if (unlockPhoneLock) {
+            context.stopService(Intent(context, LockScreenService::class.java))
+            AllowedAppSessionTracker.reset()
+        }
+        if (unlockAppLock) {
+            context.stopService(Intent(context, AppLockService::class.java))
+        }
+        DeepOffWidgetProvider.updateAllWidgets(context)
+    }
+
+    fun bringAppToFront(reasonMessage: String? = null) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (reasonMessage != null) {
+                putExtra(EXTRA_BLOCK_REASON, reasonMessage)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    companion object {
+        const val EXTRA_BLOCK_REASON = "extra_block_reason"
+    }
+}
