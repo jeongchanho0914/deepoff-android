@@ -2,6 +2,7 @@ package pony.tothemoon.feature.timer.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -16,6 +17,8 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.ForegroundServiceStartSafety
+import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.focusguard.MainActivity
 import pony.tothemoon.focusguard.widget.DeepOffWidgetProvider
 import javax.inject.Inject
@@ -32,23 +35,30 @@ class LockController @Inject constructor(
 ) {
     suspend fun startLock(timerInfo: TimerInfo) {
         if (!timerInfo.isActive()) return
+        if (timerInfo.lockType == LockType.PHONE_LOCK &&
+            !LockSafetyDecisions.shouldPersistPhoneLock(Settings.canDrawOverlays(context))
+        ) return
         timerPreference.saveActiveTimer(timerInfo)
         when (timerInfo.lockType) {
             LockType.PHONE_LOCK -> {
                 context.stopService(Intent(context, AppLockService::class.java))
-                if (Settings.canDrawOverlays(context)) {
+                val started = ForegroundServiceStartSafety.startSafely {
                     ContextCompat.startForegroundService(
                         context,
                         Intent(context, LockScreenService::class.java),
                     )
                 }
+                if (!started) android.util.Log.w(TAG, "Lock screen foreground service start was rejected")
             }
             LockType.APP_LOCK -> {
                 context.stopService(Intent(context, LockScreenService::class.java))
-                ContextCompat.startForegroundService(
+                val started = ForegroundServiceStartSafety.startSafely {
+                    ContextCompat.startForegroundService(
                     context,
                     Intent(context, AppLockService::class.java),
-                )
+                    )
+                }
+                if (!started) android.util.Log.w(TAG, "App lock foreground service start was rejected")
             }
         }
         DeepOffWidgetProvider.updateAllWidgets(context)
@@ -152,6 +162,10 @@ class LockController @Inject constructor(
     }
 
     fun bringAppToFront(reasonMessage: String? = null) {
+        val isInteractive = runCatching {
+            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
+        }.getOrDefault(false)
+        if (!LockSafetyDecisions.shouldBringAppToFront(isInteractive)) return
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             if (reasonMessage != null) {
@@ -162,6 +176,7 @@ class LockController @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "LockController"
         const val EXTRA_BLOCK_REASON = "extra_block_reason"
     }
 }

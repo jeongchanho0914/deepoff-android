@@ -13,6 +13,9 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.LockSystemPackageResolver
+import pony.tothemoon.core.safety.DaltonizerState
 import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -98,6 +101,7 @@ object ShizukuGrayscaleController {
 
     private val FORCE_STOP_SAFETY_WHITELIST = setOf(
         "com.android.systemui",
+        "android",
         "com.android.phone",
         "com.samsung.android.dialer",
         "com.google.android.dialer",
@@ -105,6 +109,13 @@ object ShizukuGrayscaleController {
         "com.android.incallui",
         "com.android.dialer",
         "com.android.server.telecom",
+        "com.samsung.android.globalactions",
+        "com.samsung.android.sidekey",
+        "com.samsung.android.app.aodservice",
+        "com.samsung.android.dynamiclock",
+        "com.sec.android.app.clockpackage",
+        "com.google.android.deskclock",
+        "com.google.android.gms",
         "com.samsung.android.messaging",
         "com.google.android.apps.messaging",
         "pony.tothemoon.focusguard",
@@ -113,9 +124,9 @@ object ShizukuGrayscaleController {
 
     private val FORCE_STOP_SAFE_KEYWORDS = listOf(
         "inputmethod",
+        "keyboard",
         "honeyboard",
         "gboard",
-        "launcher",
     )
 
     // -1 = normal color, 0 = 약하게 저채도 (0.6f), 1 = 강하게 저채도 (0.3f), 2 = 완전 흑백
@@ -124,6 +135,9 @@ object ShizukuGrayscaleController {
 
     @Volatile
     private var surfaceFlingerModified: Boolean = false
+
+    private var originalDaltonizerState: DaltonizerState? = null
+    private var appliedDaltonizerState: DaltonizerState? = null
 
     @Volatile
     var fullScreenGrayscaleMode: Boolean = false
@@ -264,10 +278,11 @@ object ShizukuGrayscaleController {
     /**
      * 필수 시스템·통화·키보드·런처 화이트리스트를 제외한 패키지를 OS 레벨에서 강제 종료한다.
      */
-    fun forceStopPackageViaShizuku(packageName: String): Boolean {
+    fun forceStopPackageViaShizuku(context: Context, packageName: String): Boolean {
         val pkg = packageName.trim()
         if (pkg.isBlank() || !hasShizukuPermission()) return false
         if (pkg in FORCE_STOP_SAFETY_WHITELIST) return false
+        if (!LockSafetyDecisions.shouldForceStopPackage(pkg, LockSystemPackageResolver.resolve(context))) return false
         val lower = pkg.lowercase()
         if (FORCE_STOP_SAFE_KEYWORDS.any { it in lower }) return false
         return runShellCommandViaShizuku(arrayOf("am", "force-stop", pkg))
@@ -347,11 +362,14 @@ object ShizukuGrayscaleController {
 
             val process = newProcessMethod.invoke(null, cmd, null, null) as? Process
                 ?: return false
+            val stdout = process.inputStream
+            val stderr = process.errorStream
+            val stdin = process.outputStream
 
             val stdoutDrainer = Thread({
                 runCatching {
                     val buf = ByteArray(1024)
-                    while (process.inputStream.read(buf) != -1) { /* drain */ }
+                    while (stdout.read(buf) != -1) { /* drain */ }
                 }
             }, "shizuku-stdout-drain").apply {
                 isDaemon = true
@@ -360,7 +378,7 @@ object ShizukuGrayscaleController {
             val stderrDrainer = Thread({
                 runCatching {
                     val buf = ByteArray(1024)
-                    while (process.errorStream.read(buf) != -1) { /* drain */ }
+                    while (stderr.read(buf) != -1) { /* drain */ }
                 }
             }, "shizuku-stderr-drain").apply {
                 isDaemon = true
@@ -386,9 +404,9 @@ object ShizukuGrayscaleController {
                     process.exitValue() == 0
                 }
             } finally {
-                runCatching { process.inputStream.close() }
-                runCatching { process.errorStream.close() }
-                runCatching { process.outputStream.close() }
+                runCatching { stdout.close() }
+                runCatching { stderr.close() }
+                runCatching { stdin.close() }
                 runCatching { process.destroy() }
                 runCatching { stdoutDrainer.join(200L) }
                 runCatching { stderrDrainer.join(200L) }
@@ -426,12 +444,14 @@ object ShizukuGrayscaleController {
             val cmd = arrayOf("pm", "install", "-r", "-d", "-S", apkFile.length().toString())
             val process = newProcessMethod.invoke(null, cmd, null, null) as? Process
                 ?: return false
+            val stdout = process.inputStream
+            val stderr = process.errorStream
 
             val stdoutRef = AtomicReference("")
             val stderrRef = AtomicReference("")
             val stdoutDrainer = Thread({
                 runCatching {
-                    stdoutRef.set(process.inputStream.bufferedReader().use { it.readText() })
+                    stdoutRef.set(stdout.bufferedReader().use { it.readText() })
                 }
             }, "shizuku-install-stdout-drain").apply {
                 isDaemon = true
@@ -439,7 +459,7 @@ object ShizukuGrayscaleController {
             }
             val stderrDrainer = Thread({
                 runCatching {
-                    stderrRef.set(process.errorStream.bufferedReader().use { it.readText() })
+                    stderrRef.set(stderr.bufferedReader().use { it.readText() })
                 }
             }, "shizuku-install-stderr-drain").apply {
                 isDaemon = true
@@ -485,8 +505,8 @@ object ShizukuGrayscaleController {
                 }
                 success
             } finally {
-                runCatching { process.inputStream.close() }
-                runCatching { process.errorStream.close() }
+                runCatching { stdout.close() }
+                runCatching { stderr.close() }
                 runCatching { process.outputStream.close() }
                 runCatching { process.destroy() }
                 runCatching { stdoutDrainer.join(200L) }
@@ -573,12 +593,16 @@ object ShizukuGrayscaleController {
     }
 
     private fun ensureGrayscaleAppliedLocked(context: Context) {
-        val cr = context.contentResolver
-        val isDaltonizerOn = runCatching {
-            Settings.Secure.getInt(cr, SETTING_DALTONIZER_ENABLED, 0) == 1 &&
-                Settings.Secure.getInt(cr, SETTING_DALTONIZER_MODE, -1) == DALTONIZER_MONOCHROMACY
-        }.getOrDefault(false)
-        if (activeAppliedLevel == 2 && isDaltonizerOn) return
+        val current = readDaltonizerState(context)
+        val deepOffState = DaltonizerState(enabled = true, mode = DALTONIZER_MONOCHROMACY)
+        if (current == deepOffState) {
+            activeAppliedLevel = 2
+            return
+        }
+        if (originalDaltonizerState == null) {
+            originalDaltonizerState = current
+            appliedDaltonizerState = deepOffState
+        }
         LowStimulusOverlay.hide(context)
         if (applySystemDaltonizerGrayscale(context, true)) {
             activeAppliedLevel = 2
@@ -601,19 +625,44 @@ object ShizukuGrayscaleController {
     private fun restoreColorLocked(context: Context, force: Boolean) {
         if (!force && fullScreenGrayscaleMode) return
         LowStimulusOverlay.hide(context)
-        val isDaltonizerStillOn = runCatching {
-            Settings.Secure.getInt(context.contentResolver, SETTING_DALTONIZER_ENABLED, 0) == 1
-        }.getOrDefault(false)
-        if (activeAppliedLevel == -1 && !surfaceFlingerModified && !isDaltonizerStillOn) return
-
-        runCatching {
-            Settings.Secure.putInt(context.contentResolver, SETTING_DALTONIZER_ENABLED, 0)
-        }.onFailure { e ->
-            Log.w(TAG, "Failed to disable system daltonizer", e)
+        val original = originalDaltonizerState
+        val applied = appliedDaltonizerState
+        if (original != null && applied != null) {
+            val current = readDaltonizerState(context)
+            if (LockSafetyDecisions.shouldRestoreDaltonizer(original, current, applied)) {
+                writeDaltonizerState(context, original)
+            }
         }
 
         surfaceFlingerModified = false
         activeAppliedLevel = -1
+        originalDaltonizerState = null
+        appliedDaltonizerState = null
+    }
+
+    private fun readDaltonizerState(context: Context): DaltonizerState {
+        val resolver = context.contentResolver
+        return runCatching {
+            DaltonizerState(
+                enabled = Settings.Secure.getInt(resolver, SETTING_DALTONIZER_ENABLED, 0) == 1,
+                mode = Settings.Secure.getInt(resolver, SETTING_DALTONIZER_MODE, -1),
+            )
+        }.getOrDefault(DaltonizerState(enabled = false, mode = -1))
+    }
+
+    private fun writeDaltonizerState(context: Context, state: DaltonizerState) {
+        runCatching {
+            if (state.mode >= 0) {
+                Settings.Secure.putInt(context.contentResolver, SETTING_DALTONIZER_MODE, state.mode)
+            }
+            Settings.Secure.putInt(
+                context.contentResolver,
+                SETTING_DALTONIZER_ENABLED,
+                if (state.enabled) 1 else 0,
+            )
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to restore system daltonizer settings", error)
+        }
     }
 
     private fun applySystemDaltonizerGrayscale(context: Context, enable: Boolean): Boolean {

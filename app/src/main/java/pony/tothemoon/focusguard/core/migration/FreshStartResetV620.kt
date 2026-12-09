@@ -1,8 +1,10 @@
 package pony.tothemoon.focusguard.core.migration
 
 import android.content.Context
+import android.os.UserManager
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
+import pony.tothemoon.core.safety.LockSafetyDecisions
 import java.io.File
 
 /**
@@ -43,6 +45,8 @@ object FreshStartResetV620 {
      * @return true if the one-time reset ran on this launch, false if already completed.
      */
     fun wipeLocalStorageIfNeeded(context: Context): Boolean {
+        val userUnlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+        if (!LockSafetyDecisions.shouldRunCredentialStorageWork(userUnlocked)) return false
         val markerPrefs = context.getSharedPreferences(MARKER_PREFS_NAME, Context.MODE_PRIVATE)
         if (markerPrefs.getBoolean(KEY_RESET_DONE, false)) {
             return false

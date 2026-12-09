@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
@@ -15,6 +16,7 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.Display
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -58,6 +60,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import kotlin.math.abs
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +88,10 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.AppSettingsSnapshot
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.DisplayGeometry
+import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.LockSystemPackageResolver
+import pony.tothemoon.core.safety.SystemPackageSnapshot
 import pony.tothemoon.core.usage.AppUsageCalculator
 import pony.tothemoon.focusguard.R
 import pony.tothemoon.focusguard.initializer.LOCK_NOTIFICATION_CHANNEL_ID
@@ -122,6 +129,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     private val telephonyManager by lazy { getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Volatile
+    private var resolvedSystemPackages = SystemPackageSnapshot()
+    private var resolvedSystemPackagesAtMs = 0L
+    private var lastDefaultDisplayGeometry: DisplayGeometry? = null
+
     private var overlayView: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var watchReturnJob: Job? = null
@@ -148,7 +160,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                     isPhoneCallActive = false
                     val timer = currentTimerState.value
                     if (timer != null && timer.isActive() && !(timer.isPomodoro && timer.pomoIsBreakPhase)) {
-                        if (currentTemporaryAllowedPackages.isEmpty() || currentTemporaryAllowedPackages == CALL_OVERLAY_PACKAGES) {
+                        if (currentTemporaryAllowedPackages.isEmpty() ||
+                            currentTemporaryAllowedPackages.all {
+                                LockSafetyDecisions.isCallUiPackage(it, currentSystemPackages())
+                            }
+                        ) {
                             currentTemporaryAllowedPackages = emptySet()
                             watchReturnJob?.cancel()
                             restoreOverlaySize()
@@ -163,6 +179,19 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: return
+            if (display.state != Display.STATE_ON) return
+            val geometry = displayGeometry(display) ?: return
+            val previous = lastDefaultDisplayGeometry
+            lastDefaultDisplayGeometry = geometry
+            if (previous == null || !LockSafetyDecisions.shouldRelayoutDisplay(
+                    isDefaultDisplay = true,
+                    isDisplayOn = true,
+                    previous = previous,
+                    current = geometry,
+                )
+            ) return
             overlayView?.let { view ->
                 overlayParams?.let { params ->
                     if (view.isAttachedToWindow && params.width != 0) {
@@ -178,6 +207,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         savedStateRegistryController.performAttach()
         savedStateRegistryController.performRestore(null)
         displayManager.registerDisplayListener(displayListener, mainHandler)
+        lastDefaultDisplayGeometry = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.let(::displayGeometry)
+        refreshSystemPackages()
         registerCallStateWatcher()
         AllowedAppSessionTracker.onRequestImmediateOverlayRestore = {
             val restoreTask = Runnable {
@@ -211,9 +242,27 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             telephonyManager?.callState == TelephonyManager.CALL_STATE_IDLE
         }.getOrDefault(false)
         val fgPkg = LockAccessibilityService.currentForegroundPackage
-        if (callIdle && fgPkg != null && fgPkg !in CALL_OVERLAY_PACKAGES) {
+        if (callIdle && fgPkg != null && !LockSafetyDecisions.isCallUiPackage(fgPkg, currentSystemPackages())) {
             isPhoneCallActive = false
         }
+    }
+
+    private fun displayGeometry(display: Display): DisplayGeometry? = runCatching {
+        val size = Point()
+        display.getRealSize(size)
+        DisplayGeometry(display.rotation, size.x, size.y)
+    }.getOrNull()
+
+    private fun refreshSystemPackages() {
+        resolvedSystemPackages = LockSystemPackageResolver.resolve(this)
+        resolvedSystemPackagesAtMs = System.currentTimeMillis()
+    }
+
+    private fun currentSystemPackages(): SystemPackageSnapshot {
+        if (System.currentTimeMillis() - resolvedSystemPackagesAtMs >= SYSTEM_PACKAGE_REFRESH_MS) {
+            refreshSystemPackages()
+        }
+        return resolvedSystemPackages
     }
 
     @Suppress("DEPRECATION")
@@ -239,10 +288,14 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         }
     }
 
-    private fun allowCallOverlayTemporarily() {
+    private fun allowCallOverlayTemporarily(packageName: String? = null) {
         val timer = currentTimerState.value
         if (timer != null && timer.isPomodoro && timer.pomoIsBreakPhase) return
-        hideOverlayForTemporaryPackage(CALL_OVERLAY_PACKAGES, isCall = true)
+        val allowed = buildSet {
+            addAll(CALL_OVERLAY_PACKAGES)
+            packageName?.let(::add)
+        }
+        hideOverlayForTemporaryPackage(allowed, isCall = true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -252,9 +305,16 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         if (intent?.action == ACTION_ALLOW_CALL_OVERLAY) {
             @Suppress("DEPRECATION")
             val callState = runCatching { telephonyManager?.callState }.getOrNull()
-            if (callState != null && callState != TelephonyManager.CALL_STATE_IDLE) {
-                isPhoneCallActive = true
-                allowCallOverlayTemporarily()
+            isPhoneCallActive = callState != TelephonyManager.CALL_STATE_IDLE ||
+                intent.getStringExtra(EXTRA_SYSTEM_PACKAGE) != null
+            allowCallOverlayTemporarily(intent.getStringExtra(EXTRA_SYSTEM_PACKAGE))
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_ALLOW_SYSTEM_PACKAGE_OVERLAY) {
+            val systemPackage = intent.getStringExtra(EXTRA_SYSTEM_PACKAGE) ?: return START_STICKY
+            if (LockSafetyDecisions.isAlarmPackage(systemPackage, currentSystemPackages())) {
+                hideOverlayForTemporaryPackage(setOf(systemPackage))
             }
             return START_STICKY
         }
@@ -304,7 +364,9 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         currentTimerState.value = timer
         shizukuStrictLockEnabled = settings.shizukuStrictLockEnabled
         currentAllowedApps = settings.allowedApps
-        val isBreakPhase = timer.isPomodoro && timer.pomoIsBreakPhase
+        val isBreakPhase = LockSafetyDecisions.overlayPresentation(
+            isPomodoroBreak = timer.isPomodoro && timer.pomoIsBreakPhase,
+        ) == pony.tothemoon.core.safety.OverlayPresentation.BREAK_BANNER
         if (overlayView != null) {
             if (isBreakPhase) {
                 switchOverlayToBreakBanner()
@@ -322,8 +384,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -333,8 +394,6 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        overlayParams = params
-
         val composeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@LockScreenService)
             setViewTreeSavedStateRegistryOwner(this@LockScreenService)
@@ -392,11 +451,27 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                 ),
             )
         }
-        overlayView = container
-        isLockOverlayActive = !isBreakPhase
         val added = runCatching { windowManager.addView(container, params) }.isSuccess
-        isOverlayCurrentlyVisible = added && !isBreakPhase
-        if (added && !isBreakPhase && settings.shizukuStrictLockEnabled) {
+        if (!LockSafetyDecisions.shouldPublishOverlayView(added)) {
+            isLockOverlayActive = false
+            isOverlayCurrentlyVisible = false
+            lifecycleScope.launch {
+                delay(500L)
+                if (overlayView == null && currentTimerState.value?.isActive() == true) {
+                    attachOverlay(currentTimerState.value ?: timer, settings)
+                }
+            }
+            return
+        }
+        overlayView = container
+        overlayParams = params
+        lastDefaultDisplayGeometry = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.let(::displayGeometry)
+        isLockOverlayActive = !isBreakPhase
+        isOverlayCurrentlyVisible = !isBreakPhase
+        if (isBreakPhase) {
+            switchOverlayToBreakBanner()
+        }
+        if (!isBreakPhase && settings.shizukuStrictLockEnabled) {
             enforceStrictLockViaShizuku()
             startShizukuAccessibilityWatchdog()
         }
@@ -414,8 +489,9 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         if (shizukuWatchdogJob?.isActive == true) return
         shizukuWatchdogJob = lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
-                val isInteractive = powerManager?.isInteractive != false
-                delay(if (isInteractive) 100L else 1_000L)
+                val isInteractive = powerManager?.isInteractive == true
+                delay(LockSafetyDecisions.overlayPollingIntervalMs(isInteractive))
+                if (!isInteractive || powerManager?.isInteractive != true) continue
                 if ((isOverlayCurrentlyVisible || isLockOverlayActive) && shizukuStrictLockEnabled) {
                     if (!ShizukuGrayscaleController.isAccessibilityEnabledLocally(this@LockScreenService)) {
                         ShizukuGrayscaleController.ensureAccessibilityEnabledViaShizuku(this@LockScreenService)
@@ -452,6 +528,10 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         watchReturnJob = lifecycleScope.launch {
             delay(if (isCall) 1_500L else 800L)
             while (isActive) {
+                if (powerManager?.isInteractive != true) {
+                    delay(1_000L)
+                    continue
+                }
                 val topPkg = if (LockAccessibilityService.isRunning) {
                     LockAccessibilityService.currentForegroundPackage
                 } else {
@@ -468,9 +548,9 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                 if (isCall || isPhoneCallActive) {
                     @Suppress("DEPRECATION")
                     val callStateNotIdle = runCatching {
-                        telephonyManager?.callState != TelephonyManager.CALL_STATE_IDLE
-                    }.getOrDefault(false)
-                    if (topPkg in CALL_OVERLAY_PACKAGES || callStateNotIdle) {
+                        telephonyManager?.callState
+                    }.getOrNull()?.let { it != TelephonyManager.CALL_STATE_IDLE } ?: false
+                    if (LockSafetyDecisions.isCallUiPackage(topPkg, currentSystemPackages()) || callStateNotIdle) {
                         delay(200L)
                         continue
                     }
@@ -480,10 +560,13 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                     topPkg == "com.google.android.googlequicksearchbox"
                 val isHelperInSession = AllowedAppSessionTracker.state != AllowedAppSessionTracker.State.LOCKED &&
                     AllowedAppSessionTracker.isSystemHelperPackage(this@LockScreenService, topPkg)
+                val systemPackages = currentSystemPackages()
                 val isStillAllowed = topPkg in currentAllowedApps ||
                     topPkg in currentTemporaryAllowedPackages ||
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(topPkg) ||
                     topPkg in ALLOWED_INPUT_AND_CALL_PACKAGES ||
+                    LockSafetyDecisions.isAlwaysAllowedPackage(topPkg, systemPackages) ||
+                    LockSafetyDecisions.isInputMethodPackage(topPkg, systemPackages) ||
                     isHelperInSession ||
                     geminiAllowed
                 if (!isStillAllowed) {
@@ -531,8 +614,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             params.alpha = 1f
             params.screenOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             params.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             runCatching {
                 windowManager.updateViewLayout(view, params)
                 view.requestFocus()
@@ -547,9 +629,6 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     private fun launchAllowedApp(packageName: String) {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        AllowedAppSessionTracker.enterAllowedApp(packageName)
-        // 직전 런처 값이 currentForegroundPackage에 남아 watchReturnJob이 재진입 직후 오버레이를 덮는 현상 방지
-        LockAccessibilityService.currentForegroundPackage = packageName
         val expanded = buildSet {
             add(packageName)
             addAll(currentAllowedApps)
@@ -559,8 +638,12 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             }
             launchIntent.resolveActivity(packageManager)?.packageName?.let { add(it) }
         }
-        hideOverlayForTemporaryPackage(expanded, isCall = false)
-        runCatching { startActivity(launchIntent) }
+        val launched = runCatching { startActivity(launchIntent) }.isSuccess
+        if (LockSafetyDecisions.shouldPublishForegroundPackage(launched)) {
+            AllowedAppSessionTracker.enterAllowedApp(packageName)
+            LockAccessibilityService.currentForegroundPackage = packageName
+            hideOverlayForTemporaryPackage(expanded, isCall = false)
+        }
     }
 
     private fun launchEmergencyDialer() {
@@ -631,6 +714,9 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     companion object {
         const val ACTION_RESTORE_OVERLAY = "pony.tothemoon.focusguard.ACTION_RESTORE_OVERLAY"
         const val ACTION_ALLOW_CALL_OVERLAY = "pony.tothemoon.focusguard.ACTION_ALLOW_CALL_OVERLAY"
+        const val ACTION_ALLOW_SYSTEM_PACKAGE_OVERLAY = "pony.tothemoon.focusguard.ACTION_ALLOW_SYSTEM_PACKAGE_OVERLAY"
+        const val EXTRA_SYSTEM_PACKAGE = "extra_system_package"
+        private const val SYSTEM_PACKAGE_REFRESH_MS = 30_000L
 
         @Volatile
         var currentTemporaryAllowedPackages: Set<String> = emptySet()
@@ -658,13 +744,6 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         )
 
         private val ALLOWED_INPUT_AND_CALL_PACKAGES = setOf(
-            // 키보드(IME)
-            "com.samsung.android.honeyboard",
-            "com.google.android.inputmethod.latin",
-            "com.naver.android.nboard",
-            "com.navercorp.android.smartboard",
-            "com.android.inputmethod.latin",
-            // 통화·다이얼러 UI
             "com.android.phone",
             "com.samsung.android.dialer",
             "com.samsung.android.incallui",
@@ -673,6 +752,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             "com.google.android.dialer",
             "com.android.server.telecom",
             "com.android.systemui",
+            "com.sec.android.app.clockpackage",
+            "com.google.android.deskclock",
+            "com.samsung.android.globalactions",
+            "com.samsung.android.sidekey",
+            "android",
         )
 
         fun requestRestoreOverlay(context: Context) {
@@ -688,14 +772,24 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             }
         }
 
-        fun requestAllowCallOverlay(context: Context) {
-            @Suppress("DEPRECATION")
-            val callState = runCatching {
-                (context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager)?.callState
-            }.getOrNull()
-            if (callState == null || callState == TelephonyManager.CALL_STATE_IDLE) return
+        fun requestAllowCallOverlay(context: Context, packageName: String? = null) {
             val intent = Intent(context, LockScreenService::class.java).apply {
                 action = ACTION_ALLOW_CALL_OVERLAY
+                packageName?.let { putExtra(EXTRA_SYSTEM_PACKAGE, it) }
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ContextCompat.startForegroundService(context, intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun requestAllowSystemPackageOverlay(context: Context, packageName: String) {
+            val intent = Intent(context, LockScreenService::class.java).apply {
+                action = ACTION_ALLOW_SYSTEM_PACKAGE_OVERLAY
+                putExtra(EXTRA_SYSTEM_PACKAGE, packageName)
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -727,14 +821,20 @@ private fun LiquidGlassLockOverlay(
     onRecordCompletion: () -> Unit,
     onDismissCompletion: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val powerManager = remember(context) {
+        context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+    }
     var remainingMs by remember(timer) { mutableLongStateOf(timer.remainingMillis()) }
     var isCompleted by remember(timer.startWallTimeMs, timer.pomoCurrentRound, timer.pomoIsBreakPhase) { mutableStateOf(false) }
 
     LaunchedEffect(timer) {
         while (true) {
-            val left = timer.remainingMillis()
-            remainingMs = left
-            if (left <= 0L) {
+            val isInteractive = powerManager?.isInteractive == true
+            if (LockSafetyDecisions.shouldUpdateOverlay(isInteractive)) {
+                val left = timer.remainingMillis()
+                remainingMs = left
+                if (left <= 0L) {
                 if (timer.isPomodoro) {
                     if (!timer.pomoIsBreakPhase && timer.pomoCurrentRound < timer.pomoTotalRounds) {
                         // 집중 완료 -> 휴식 시간(자유 사용 + 상단 플로팅 배너)으로 자동 전환!
@@ -764,8 +864,9 @@ private fun LiquidGlassLockOverlay(
                     onRecordCompletion()
                 }
                 break
+                }
             }
-            delay(100L)
+            delay(LockSafetyDecisions.overlayPollingIntervalMs(isInteractive))
         }
     }
 

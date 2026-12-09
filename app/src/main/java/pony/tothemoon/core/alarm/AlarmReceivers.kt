@@ -3,23 +3,11 @@ package pony.tothemoon.core.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.util.Log
 import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +22,13 @@ import pony.tothemoon.core.model.AppInfo
 import pony.tothemoon.core.model.LockTrigger
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.ReminderDelivery
 import pony.tothemoon.feature.timer.service.LockController
+import pony.tothemoon.focusguard.MainActivity
+import pony.tothemoon.focusguard.R
 import pony.tothemoon.focusguard.core.time.BootSession
+import pony.tothemoon.focusguard.initializer.REMINDER_NOTIFICATION_CHANNEL_ID
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -60,94 +53,101 @@ class AlarmReceiver : BroadcastReceiver() {
                         val lockId = intent.getIntExtra(EXTRA_RESERVED_LOCK_ID, -1)
                         val entity = if (lockId != -1) reservedLockDao.getById(lockId) else null
                         if (entity != null && entity.isEnabled) {
-                            val totalDurationMs = lockScheduler.computeDurationMillis(entity)
-                            if (totalDurationMs > 0L) {
-                                val currentSettings = appSettingPreference.settingsFlow.first()
-                                val existingActive = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
+                            ReservationAlarmSafety.runWithReschedule(
+                                isOneTime = entity.isOneTime,
+                                action = {
+                                    val totalDurationMs = lockScheduler.computeDurationMillis(entity)
+                                    if (totalDurationMs > 0L) {
+                                        val currentSettings = appSettingPreference.settingsFlow.first()
+                                        val existingActive = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
 
-                                val activeTimerPriority = when (existingActive?.lockType) {
-                                    LockType.PHONE_LOCK -> PRIORITY_PHONE_LOCK
-                                    LockType.APP_LOCK -> PRIORITY_APP_LOCK
-                                    null -> PRIORITY_NONE
-                                }
-                                val dumbPhonePriority = if (currentSettings.isDumbPhoneActive()) {
-                                    PRIORITY_DUMB_PHONE
-                                } else {
-                                    PRIORITY_NONE
-                                }
-                                val currentPriority = maxOf(activeTimerPriority, dumbPhonePriority)
-                                val currentRemainingMs = when (currentPriority) {
-                                    PRIORITY_PHONE_LOCK -> existingActive?.remainingMillis() ?: 0L
-                                    PRIORITY_DUMB_PHONE -> currentSettings.dumbPhoneRemainingMillis()
-                                    PRIORITY_APP_LOCK -> existingActive?.remainingMillis() ?: 0L
-                                    else -> 0L
-                                }
-
-                                val apps = if (entity.isDumbPhone || entity.isPomodoro) {
-                                    emptyList()
-                                } else {
-                                    runCatching { json.decodeFromString<List<AppInfo>>(entity.blackApps) }
-                                        .getOrDefault(emptyList())
-                                }
-                                val newPriority = when {
-                                    entity.isDumbPhone -> PRIORITY_DUMB_PHONE
-                                    entity.isPomodoro -> PRIORITY_PHONE_LOCK
-                                    apps.isEmpty() -> PRIORITY_PHONE_LOCK
-                                    else -> PRIORITY_APP_LOCK
-                                }
-
-                                // 강도 우선순위(PHONE_LOCK > DUMB_PHONE > APP_LOCK):
-                                // 더 강한 잠금이거나, 같은 강도에서 남은 시간이 더 길 때만 덮어씀 (다운그레이드 절대 금지)
-                                val shouldActivate = newPriority > currentPriority ||
-                                    (newPriority == currentPriority && totalDurationMs > currentRemainingMs)
-
-                                if (shouldActivate) {
-                                    if (entity.isDumbPhone) {
-                                        appSettingPreference.setDumbPhoneMode(
-                                            enabled = true,
-                                            endAtMillis = System.currentTimeMillis() + totalDurationMs,
-                                        )
-                                        lockController.bringAppToFront()
-                                    } else {
-                                        val timer = if (entity.isPomodoro) {
-                                            val focusMin = entity.pomoFocusMinutes.coerceIn(5, 180)
-                                            val breakMin = entity.pomoBreakMinutes.coerceIn(1, 60)
-                                            val rounds = entity.pomoRounds.coerceIn(1, 12)
-                                            TimerInfo(
-                                                hours = focusMin / 60,
-                                                minutes = focusMin % 60,
-                                                lockType = LockType.PHONE_LOCK,
-                                                lockTrigger = LockTrigger.RESERVED,
-                                                durationMs = focusMin * 60_000L,
-                                                isPomodoro = true,
-                                                pomoFocusMinutes = focusMin,
-                                                pomoBreakMinutes = breakMin,
-                                                pomoTotalRounds = rounds,
-                                                pomoCurrentRound = 1,
-                                                pomoIsBreakPhase = false,
-                                                startBootCount = BootSession.currentBootCount,
-                                            )
-                                        } else {
-                                            TimerInfo(
-                                                hours = (totalDurationMs / 3_600_000L).toInt(),
-                                                minutes = ((totalDurationMs % 3_600_000L) / 60_000L).toInt(),
-                                                lockType = if (apps.isEmpty()) LockType.PHONE_LOCK else LockType.APP_LOCK,
-                                                lockTrigger = LockTrigger.RESERVED,
-                                                blockedApps = apps,
-                                                durationMs = totalDurationMs,
-                                                startBootCount = BootSession.currentBootCount,
-                                            )
+                                        val activeTimerPriority = when (existingActive?.lockType) {
+                                            LockType.PHONE_LOCK -> PRIORITY_PHONE_LOCK
+                                            LockType.APP_LOCK -> PRIORITY_APP_LOCK
+                                            null -> PRIORITY_NONE
                                         }
-                                        lockController.startLock(timer)
+                                        val dumbPhonePriority = if (currentSettings.isDumbPhoneActive()) {
+                                            PRIORITY_DUMB_PHONE
+                                        } else {
+                                            PRIORITY_NONE
+                                        }
+                                        val currentPriority = maxOf(activeTimerPriority, dumbPhonePriority)
+                                        val currentRemainingMs = when (currentPriority) {
+                                            PRIORITY_PHONE_LOCK -> existingActive?.remainingMillis() ?: 0L
+                                            PRIORITY_DUMB_PHONE -> currentSettings.dumbPhoneRemainingMillis()
+                                            PRIORITY_APP_LOCK -> existingActive?.remainingMillis() ?: 0L
+                                            else -> 0L
+                                        }
+
+                                        val apps = if (entity.isDumbPhone || entity.isPomodoro) {
+                                            emptyList()
+                                        } else {
+                                            runCatching { json.decodeFromString<List<AppInfo>>(entity.blackApps) }
+                                                .getOrDefault(emptyList())
+                                        }
+                                        val newPriority = when {
+                                            entity.isDumbPhone -> PRIORITY_DUMB_PHONE
+                                            entity.isPomodoro -> PRIORITY_PHONE_LOCK
+                                            apps.isEmpty() -> PRIORITY_PHONE_LOCK
+                                            else -> PRIORITY_APP_LOCK
+                                        }
+
+                                        // 강도 우선순위(PHONE_LOCK > DUMB_PHONE > APP_LOCK):
+                                        // 더 강한 잠금이거나, 같은 강도에서 남은 시간이 더 길 때만 덮어씀 (다운그레이드 절대 금지)
+                                        val shouldActivate = newPriority > currentPriority ||
+                                            (newPriority == currentPriority && totalDurationMs > currentRemainingMs)
+
+                                        if (shouldActivate) {
+                                            if (entity.isDumbPhone) {
+                                                appSettingPreference.setDumbPhoneMode(
+                                                    enabled = true,
+                                                    endAtMillis = System.currentTimeMillis() + totalDurationMs,
+                                                )
+                                                lockController.bringAppToFront()
+                                            } else {
+                                                val timer = if (entity.isPomodoro) {
+                                                    val focusMin = entity.pomoFocusMinutes.coerceIn(5, 180)
+                                                    val breakMin = entity.pomoBreakMinutes.coerceIn(1, 60)
+                                                    val rounds = entity.pomoRounds.coerceIn(1, 12)
+                                                    TimerInfo(
+                                                        hours = focusMin / 60,
+                                                        minutes = focusMin % 60,
+                                                        lockType = LockType.PHONE_LOCK,
+                                                        lockTrigger = LockTrigger.RESERVED,
+                                                        durationMs = focusMin * 60_000L,
+                                                        isPomodoro = true,
+                                                        pomoFocusMinutes = focusMin,
+                                                        pomoBreakMinutes = breakMin,
+                                                        pomoTotalRounds = rounds,
+                                                        pomoCurrentRound = 1,
+                                                        pomoIsBreakPhase = false,
+                                                        startBootCount = BootSession.currentBootCount,
+                                                    )
+                                                } else {
+                                                    TimerInfo(
+                                                        hours = (totalDurationMs / 3_600_000L).toInt(),
+                                                        minutes = ((totalDurationMs % 3_600_000L) / 60_000L).toInt(),
+                                                        lockType = if (apps.isEmpty()) LockType.PHONE_LOCK else LockType.APP_LOCK,
+                                                        lockTrigger = LockTrigger.RESERVED,
+                                                        blockedApps = apps,
+                                                        durationMs = totalDurationMs,
+                                                        startBootCount = BootSession.currentBootCount,
+                                                    )
+                                                }
+                                                lockController.startLock(timer)
+                                            }
+                                        }
                                     }
-                                }
-                            }
-                            if (entity.isOneTime) {
-                                reservedLockDao.update(entity.copy(isEnabled = false))
-                                lockScheduler.cancelReservedLock(entity.id)
-                            } else {
-                                lockScheduler.scheduleReservedLock(entity)
-                            }
+                                },
+                                disableOneTime = {
+                                    reservedLockDao.update(entity.copy(isEnabled = false))
+                                    lockScheduler.cancelReservedLock(entity.id)
+                                },
+                                reschedule = { lockScheduler.scheduleReservedLock(entity) },
+                                onFailure = { error ->
+                                    Log.e(TAG, "Reserved alarm handling failed for lock ${entity.id}", error)
+                                },
+                            )
                         }
                     }
 
@@ -155,11 +155,35 @@ class AlarmReceiver : BroadcastReceiver() {
                         val lockId = intent.getIntExtra(EXTRA_RESERVED_LOCK_ID, -1)
                         val entity = if (lockId != -1) reservedLockDao.getById(lockId) else null
                         if (entity != null && entity.isEnabled && entity.hasReminder) {
-                            val reminderIntent = Intent(context, ReminderActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                putExtra(EXTRA_RESERVED_LOCK_ID, lockId)
+                            when (LockSafetyDecisions.reminderDelivery()) {
+                                ReminderDelivery.NOTIFICATION -> {
+                                    val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                        putExtra(EXTRA_RESERVED_LOCK_ID, lockId)
+                                    }
+                                    val pendingIntent = PendingIntent.getActivity(
+                                        context,
+                                        lockId,
+                                        openAppIntent,
+                                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                                    )
+                                    val notification = NotificationCompat.Builder(context, REMINDER_NOTIFICATION_CHANNEL_ID)
+                                        .setSmallIcon(R.drawable.ic_tile_lock)
+                                        .setContentTitle("예약 잠금이 10분 후 시작돼요")
+                                        .setContentText("진행 중인 작업을 마무리해 주세요.")
+                                        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                                        .setContentIntent(pendingIntent)
+                                        .setAutoCancel(true)
+                                        .setOnlyAlertOnce(true)
+                                        .build()
+                                    runCatching {
+                                        context.getSystemService(NotificationManager::class.java)
+                                            ?.notify(REMINDER_NOTIFICATION_ID_BASE + lockId, notification)
+                                    }.onFailure { error ->
+                                        Log.w(TAG, "Could not post reminder notification for lock $lockId", error)
+                                    }
+                                }
                             }
-                            context.startActivity(reminderIntent)
                         }
                     }
 
@@ -218,6 +242,8 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "AlarmReceiver"
+        private const val REMINDER_NOTIFICATION_ID_BASE = 20_000
         const val ACTION_ALARM_ALERT = "pony.tothemoon.focusguard.ALARM_ALERT"
         const val ACTION_REMINDER = "pony.tothemoon.focusguard.REMINDER"
         const val ACTION_REACTIVATE = "pony.tothemoon.focusguard.REACTIVATE"
@@ -250,38 +276,5 @@ class PromiseWindowReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_CLOSE_PROMISE_WINDOW = "CLOSE_PROMISE_WINDOW"
         const val EXTRA_USAGE_ID = "usage_id"
-    }
-}
-
-class ReminderActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = "10분 후 예약 잠금이 시작됩니다",
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "진행 중인 작업을 마무리해 주세요.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(onClick = { finish() }) {
-                            Text("확인")
-                        }
-                    }
-                }
-            }
-        }
     }
 }

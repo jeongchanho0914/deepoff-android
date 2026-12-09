@@ -24,6 +24,9 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.LockSystemPackageResolver
+import pony.tothemoon.core.safety.SystemPackageSnapshot
 import pony.tothemoon.core.usage.AppUsageCalculator
 import pony.tothemoon.feature.timer.service.LockAccessibilityService
 import pony.tothemoon.feature.timer.service.LockController
@@ -54,6 +57,9 @@ class AppLockService : Service() {
     private var lastShizukuHealAtMs: Long = 0L
     private val shizukuHealInFlight = AtomicBoolean(false)
     @Volatile
+    private var resolvedSystemPackages = SystemPackageSnapshot()
+    private var resolvedSystemPackagesAtMs = 0L
+    @Volatile
     private var shizukuStrictLockEnabled: Boolean = false
     @Volatile
     private var currentActiveTimer: TimerInfo? = null
@@ -68,6 +74,7 @@ class AppLockService : Service() {
                 shizukuStrictLockEnabled = settings.shizukuStrictLockEnabled
             }
         }
+        refreshSystemPackages()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,9 +83,14 @@ class AppLockService : Service() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
             val timer = timerPreference.activeTimerFlow.first()
+            if (!LockSafetyDecisions.shouldHandleAppLockTimer(timer?.lockType)) {
+                currentActiveTimer = null
+                stopSelf()
+                return@launch
+            }
             if (timer == null || !timer.isActive() || timer.blockedApps.isEmpty()) {
                 currentActiveTimer = null
-                lockController.completeLock(timer, recordUsage = timer != null)
+                if (timer != null) lockController.completeLock(timer, recordUsage = true)
                 stopSelf()
                 return@launch
             }
@@ -94,7 +106,9 @@ class AppLockService : Service() {
             appSettingPreference.settingsFlow.first().shizukuStrictLockEnabled
         }.getOrDefault(shizukuStrictLockEnabled)
 
-        if (shizukuStrictLockEnabled && shizukuHealInFlight.compareAndSet(false, true)) {
+        if (shizukuStrictLockEnabled && powerManager?.isInteractive == true &&
+            ShizukuGrayscaleController.hasShizukuPermission() && shizukuHealInFlight.compareAndSet(false, true)
+        ) {
             lastShizukuHealAtMs = SystemClock.uptimeMillis()
             scope.launch(Dispatchers.IO) {
                 try {
@@ -114,12 +128,18 @@ class AppLockService : Service() {
                 return
             }
 
+            val isInteractive = powerManager?.isInteractive == true
+            if (!isInteractive) {
+                delay(LockSafetyDecisions.appLockPollingIntervalMs(false, shizukuReady = false, accessibilityRunning = false))
+                continue
+            }
+
             val nowUptime = SystemClock.uptimeMillis()
             lastTickUptimeMs = nowUptime
 
-            val isInteractive = powerManager?.isInteractive != false
             val strictLock = shizukuStrictLockEnabled
-            if (strictLock) {
+            val shizukuReady = !strictLock || ShizukuGrayscaleController.hasShizukuPermission()
+            if (strictLock && shizukuReady) {
                 val needsA11yHeal = !ShizukuGrayscaleController.isAccessibilityEnabledLocally(this@AppLockService)
                 val needsAutoTimeHeal = !ShizukuGrayscaleController.isAutoTimeEnabledLocally(this@AppLockService)
                 if ((needsA11yHeal || needsAutoTimeHeal) &&
@@ -147,11 +167,17 @@ class AppLockService : Service() {
             // 홈 깜빡임 + 최대 40회 바운스 루프가 발생하므로, 접근성 미동작 시 폴백으로만 동작한다.
             if (!LockAccessibilityService.isRunning) {
                 val topPackage = AppUsageCalculator.queryForegroundPackage(this@AppLockService, lookbackMs = 4_000L)
-                if (topPackage != null && topPackage in blockedSet) {
-                    if (strictLock && nowUptime - lastForceStopAtMs >= 100L) {
+                val systemPackages = currentSystemPackages()
+                val isAlwaysAllowed = topPackage != null &&
+                    LockSafetyDecisions.isAlwaysAllowedPackage(topPackage, systemPackages)
+                if (topPackage != null && topPackage in blockedSet && !isAlwaysAllowed) {
+                    if (strictLock && shizukuReady &&
+                        LockSafetyDecisions.shouldForceStopPackage(topPackage, systemPackages) &&
+                        nowUptime - lastForceStopAtMs >= LockSafetyDecisions.FORCE_STOP_COOLDOWN_MS
+                    ) {
                         lastForceStopAtMs = nowUptime
                         scope.launch(Dispatchers.IO) {
-                            ShizukuGrayscaleController.forceStopPackageViaShizuku(topPackage)
+                            ShizukuGrayscaleController.forceStopPackageViaShizuku(this@AppLockService, topPackage)
                         }
                     }
                     if (nowUptime - lastFallbackBringToFrontAtMs >= 800L) {
@@ -159,11 +185,35 @@ class AppLockService : Service() {
                         lockController.bringAppToFront("앱 잠금 중입니다: $topPackage")
                     }
                 }
-                delay(if (isInteractive) 150L else 500L)
+                delay(
+                    LockSafetyDecisions.appLockPollingIntervalMs(
+                        isInteractive = true,
+                        shizukuReady = shizukuReady,
+                        accessibilityRunning = false,
+                    ),
+                )
             } else {
-                delay(if (isInteractive) 500L else 1_000L)
+                delay(
+                    LockSafetyDecisions.appLockPollingIntervalMs(
+                        isInteractive = true,
+                        shizukuReady = shizukuReady,
+                        accessibilityRunning = true,
+                    ),
+                )
             }
         }
+    }
+
+    private fun refreshSystemPackages() {
+        resolvedSystemPackages = LockSystemPackageResolver.resolve(this)
+        resolvedSystemPackagesAtMs = System.currentTimeMillis()
+    }
+
+    private fun currentSystemPackages(): SystemPackageSnapshot {
+        if (System.currentTimeMillis() - resolvedSystemPackagesAtMs >= SYSTEM_PACKAGE_REFRESH_MS) {
+            refreshSystemPackages()
+        }
+        return resolvedSystemPackages
     }
 
     private fun startForegroundNotification() {
@@ -206,6 +256,7 @@ class AppLockService : Service() {
 
     companion object {
         private const val SHIZUKU_HEAL_THROTTLE_MS = 3_000L
+        private const val SYSTEM_PACKAGE_REFRESH_MS = 30_000L
 
         @Volatile
         var isRunning: Boolean = false

@@ -8,7 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
-import android.telephony.TelephonyManager
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -34,6 +34,9 @@ import pony.tothemoon.core.datastore.WebsiteBlockStore
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.ShortFormPlatform
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.LockSystemPackageResolver
+import pony.tothemoon.core.safety.SystemPackageSnapshot
 import pony.tothemoon.core.usage.AppUsageCalculator
 import javax.inject.Inject
 
@@ -54,6 +57,11 @@ class LockAccessibilityService : AccessibilityService() {
     @Inject lateinit var websiteBlockStore: WebsiteBlockStore
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as? PowerManager }
+
+    @Volatile
+    private var resolvedSystemPackages = SystemPackageSnapshot()
+    private var resolvedSystemPackagesAtMs = 0L
 
     @Volatile
     private var snapshot = GuardSnapshot()
@@ -85,7 +93,6 @@ class LockAccessibilityService : AccessibilityService() {
     private var lastTrackedNudgePkg: String? = null
     private var continuousNudgeStartMs: Long = 0L
     private var shadeDismissJob: Job? = null
-    private var powerMenuDismissJob: Job? = null
     private var grayscaleRestoreJob: Job? = null
     private var grayscaleWatchJob: Job? = null
     @Volatile
@@ -100,17 +107,22 @@ class LockAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
             when (intent?.action) {
                 android.content.Intent.ACTION_SCREEN_OFF -> {
+                    shadeDismissJob?.cancel()
+                    grayscaleRestoreJob?.cancel()
+                    grayscaleWatchJob?.cancel()
                     if (!snapshot.settings.fullScreenGrayscaleEnabled) {
                         ShizukuGrayscaleController.restoreColor(this@LockAccessibilityService)
                     }
                     LowStimulusOverlay.hide(this@LockAccessibilityService)
                 }
                 android.content.Intent.ACTION_SCREEN_ON -> {
+                    refreshSystemPackages()
                     val curSnap = snapshot
                     if (curSnap.settings.fullScreenGrayscaleEnabled) {
                         scope.launch(Dispatchers.IO) {
                             ShizukuGrayscaleController.ensureGrayscaleApplied(this@LockAccessibilityService)
                         }
+                        startGrayscaleWatchdog()
                     } else if (curSnap.settings.snsLowStimulusEnabled &&
                         lastForegroundAppPkg != null &&
                         lastForegroundAppPkg in curSnap.settings.snsLowStimulusApps
@@ -151,6 +163,7 @@ class LockAccessibilityService : AccessibilityService() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        refreshSystemPackages()
         runCatching {
             androidx.core.content.ContextCompat.registerReceiver(
                 this,
@@ -214,6 +227,7 @@ class LockAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         isRunning = true
+        refreshSystemPackages()
         scope.launch {
             runCatching {
                 val activeTimer = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
@@ -224,10 +238,12 @@ class LockAccessibilityService : AccessibilityService() {
                     if (LockScreenService.isLockOverlayActive) {
                         LockScreenService.requestRestoreOverlay(this@LockAccessibilityService)
                     } else {
-                        ContextCompat.startForegroundService(
-                            this@LockAccessibilityService,
-                            Intent(this@LockAccessibilityService, LockScreenService::class.java),
-                        )
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                this@LockAccessibilityService,
+                                Intent(this@LockAccessibilityService, LockScreenService::class.java),
+                            )
+                        }
                     }
                 }
             }
@@ -235,57 +251,50 @@ class LockAccessibilityService : AccessibilityService() {
     }
 
     private val keyguardManager by lazy { getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager }
-    private val telephonyManager by lazy { getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }
+    private fun refreshSystemPackages() {
+        resolvedSystemPackages = LockSystemPackageResolver.resolve(this)
+        resolvedSystemPackagesAtMs = System.currentTimeMillis()
+    }
 
-    private fun isTelephonyCallActive(): Boolean {
-        val state = runCatching {
-            @Suppress("DEPRECATION")
-            telephonyManager?.callState
-        }.getOrNull()
-        return state == TelephonyManager.CALL_STATE_RINGING ||
-            state == TelephonyManager.CALL_STATE_OFFHOOK
+    private fun currentSystemPackages(): SystemPackageSnapshot {
+        if (System.currentTimeMillis() - resolvedSystemPackagesAtMs >= SYSTEM_PACKAGE_REFRESH_MS) {
+            refreshSystemPackages()
+        }
+        return resolvedSystemPackages
+    }
+
+    private fun isDialerOrInputPackage(packageName: String, packages: SystemPackageSnapshot): Boolean =
+        LockSafetyDecisions.isCallUiPackage(packageName, packages) ||
+            LockSafetyDecisions.isInputMethodPackage(packageName, packages)
+
+    private fun visibleNodeClassNames(root: AccessibilityNodeInfo?): List<String> {
+        if (root == null || !root.isVisibleToUser) return emptyList()
+        val result = mutableListOf<String>()
+        val pending = ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < MAX_VISIBLE_NODE_SCAN) {
+            val node = pending.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+            node.className?.toString()?.let(result::add)
+            for (index in 0 until node.childCount) {
+                node.getChild(index)?.let(pending::addLast)
+            }
+        }
+        return result
     }
 
     private fun isKeyguardBouncerOrBiometricEvent(event: AccessibilityEvent, pkg: String): Boolean {
         if (isPowerMenuEvent(event, pkg)) return false
-        if (pkg == "com.samsung.android.biometrics.app.setting" ||
-            pkg == "com.android.systemui.biometrics"
-        ) {
-            return true
-        }
-        if (pkg !in SYSTEM_UI_PACKAGES) return false
-
-        val cls = event.className?.toString().orEmpty()
-        val eventText = buildString {
-            event.text?.forEach { append(it).append(' ') }
-            event.contentDescription?.let { append(it) }
-        }
-        val isQuickSettings = cls.contains("QuickSettings", ignoreCase = true) ||
-            cls.contains("QSPanel", ignoreCase = true) ||
-            cls.contains("QSTile", ignoreCase = true) ||
-            cls.contains("BrightnessMirror", ignoreCase = true) ||
-            QUICK_SETTINGS_KEYWORDS.any { eventText.contains(it, ignoreCase = true) }
-        if (isQuickSettings) return false
-
-        val isExplicitKeyguard = cls.contains("Keyguard", ignoreCase = true) ||
-            cls.contains("Bouncer", ignoreCase = true) ||
-            cls.contains("Biometric", ignoreCase = true) ||
-            cls.contains("PinView", ignoreCase = true) ||
-            cls.contains("PatternView", ignoreCase = true) ||
-            cls.contains("PasswordView", ignoreCase = true) ||
-            cls.contains("AuthContainer", ignoreCase = true) ||
-            cls.contains("LockScreen", ignoreCase = true) ||
-            cls.contains("AOD", ignoreCase = true)
-        if (isExplicitKeyguard) return true
-
-        val root = runCatching { rootInActiveWindow }.getOrNull()
-        if (root != null && root.packageName?.toString() in SYSTEM_UI_PACKAGES) {
-            val hasQsNode = QUICK_SETTINGS_KEYWORDS.any { kw ->
-                !runCatching { root.findAccessibilityNodeInfosByText(kw) }.getOrNull().isNullOrEmpty()
-            }
-            if (hasQsNode) return false
-        }
-        return true
+        val visibleClasses = visibleNodeClassNames(runCatching { rootInActiveWindow }.getOrNull()).toMutableList()
+        runCatching { event.source }
+            .getOrNull()
+            ?.takeIf { it.isVisibleToUser }
+            ?.className
+            ?.toString()
+            ?.let(visibleClasses::add)
+        return LockSafetyDecisions.shouldExemptKeyguardEvent(pkg, visibleClasses)
     }
 
     private fun isGeminiAssistantActivity(pkg: String, eventCls: String, allowedApps: Set<String>): Boolean {
@@ -298,6 +307,10 @@ class LockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if (!LockSafetyDecisions.shouldProcessAccessibilityEvent(powerManager?.isInteractive == true)) return
+        val pkg = event.packageName?.toString() ?: return
+        val systemPackages = currentSystemPackages()
+        if (LockSafetyDecisions.shouldPassThroughPowerMenu(isPowerMenuEvent(event, pkg))) return
         val isKeyguardLocked = keyguardManager?.isKeyguardLocked == true
         if (isKeyguardLocked) {
             if (!snapshot.settings.fullScreenGrayscaleEnabled) {
@@ -310,7 +323,7 @@ class LockAccessibilityService : AccessibilityService() {
             }
             LowStimulusOverlay.hide(this)
         }
-        val pkg = event.packageName?.toString() ?: return
+        if (LockSafetyDecisions.isKeyguardSurfacePackage(pkg)) return
         val snap = snapshot
         if (pkg == packageName) {
             val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
@@ -331,17 +344,22 @@ class LockAccessibilityService : AccessibilityService() {
         val activeTimer = snap.activeTimer?.takeIf { it.isActive() }
         val eventType = event.eventType
 
-        // 0. 실제 통화(수신/발신/통화 중: CALL_STATE_RINGING / CALL_STATE_OFFHOOK)일 때만 통화 UI 최우선 허용!
+        // Call UI and alarm handlers must pass even when READ_PHONE_STATE is unavailable.
         val isPomodoroBreak = activeTimer?.isPomodoro == true && activeTimer.pomoIsBreakPhase
-        val callInProgress = isTelephonyCallActive()
-        if (pkg in CALL_UI_PACKAGES && callInProgress) {
+        val isCallUi = LockSafetyDecisions.isCallUiPackage(pkg, systemPackages)
+        val isAlarmApp = LockSafetyDecisions.isAlarmPackage(pkg, systemPackages)
+        if (isCallUi || isAlarmApp) {
             lastForegroundAppPkg = pkg
             currentForegroundPackage = pkg
             lastForegroundCls = event.className?.toString().orEmpty()
             syncLowStimulusOverlay(pkg, lastForegroundCls, snap)
             LowStimulusOverlay.hide(this)
             if (activeTimer != null && !isPomodoroBreak && activeTimer.lockType == LockType.PHONE_LOCK) {
-                LockScreenService.requestAllowCallOverlay(this)
+                if (isCallUi) {
+                    LockScreenService.requestAllowCallOverlay(this, pkg)
+                } else {
+                    LockScreenService.requestAllowSystemPackageOverlay(this, pkg)
+                }
             }
             return
         }
@@ -352,12 +370,14 @@ class LockAccessibilityService : AccessibilityService() {
         }
 
         // 0.2. SNS 저자극(흑백) 필터: 키보드·시스템UI·백그라운드 창 이벤트에 속지 않고 실제 활성 포그라운드 앱 기준으로 즉시 반응
-        if (pkg !in DIALER_AND_INPUT_PACKAGES && pkg !in SYSTEM_UI_PACKAGES) {
+        if (!isDialerOrInputPackage(pkg, systemPackages) && pkg !in SYSTEM_UI_PACKAGES) {
             val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
             val resolvedPkg = if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 pkg
             } else {
-                activeRootPkg?.takeIf { it !in DIALER_AND_INPUT_PACKAGES && it !in SYSTEM_UI_PACKAGES } ?: pkg
+                activeRootPkg?.takeIf {
+                    !isDialerOrInputPackage(it, systemPackages) && it !in SYSTEM_UI_PACKAGES
+                } ?: pkg
             }
             val cls = event.className?.toString().orEmpty()
             lastForegroundAppPkg = resolvedPkg
@@ -370,7 +390,7 @@ class LockAccessibilityService : AccessibilityService() {
             // 키보드·알림창 이벤트가 오는 중에도 실제 활성 앱이 SNS에서 벗어났는지 즉시 확인
             val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
             if (activeRootPkg != null &&
-                activeRootPkg !in DIALER_AND_INPUT_PACKAGES &&
+                !isDialerOrInputPackage(activeRootPkg, systemPackages) &&
                 activeRootPkg !in SYSTEM_UI_PACKAGES
             ) {
                 lastForegroundAppPkg = activeRootPkg
@@ -385,14 +405,6 @@ class LockAccessibilityService : AccessibilityService() {
         val isPhoneLockActive = activeTimer != null && !isPomodoroBreak && activeTimer.lockType == LockType.PHONE_LOCK
         val isAppLockActive = activeTimer != null && !isPomodoroBreak && activeTimer.lockType == LockType.APP_LOCK
         val isAnyProtectionActive = isPhoneLockActive || isAppLockActive || isDumbPhoneActive || isBlockLockActive
-
-        // 0.35. 잠금·바보폰(또는 완전 잠금화) 중 전원 끄기 / 다시 시작 / 안전 모드 팝업(GlobalActions) 즉시 차단!
-        if ((isPhoneLockActive || isDumbPhoneActive || (isAnyProtectionActive && snap.settings.shizukuStrictLockEnabled)) &&
-            isPowerMenuEvent(event, pkg)
-        ) {
-            dismissPowerMenuFast(isPhoneLockActive)
-            return
-        }
 
         // 0.4. 잠금·바보폰·차단 잠금 중 Shizuku 제어 앱 진입 및 패키지 설치/삭제기(packageinstaller) 진입 원천 차단!
         // - Shizuku 백그라운드 프로세스는 절대 중지(force-stop)하지 않고 상시 실행 상태를 유지하되,
@@ -528,7 +540,15 @@ class LockAccessibilityService : AccessibilityService() {
         }
 
         // 0.48. 분할 화면 / 팝업 창 / PiP(멀티윈도우) 우회 감지 (현재 화면의 모든 가시 창 스캔)
-        if (checkMultiWindowBypass(activeTimer, snap, isPhoneLockActive, isAppLockActive, isDumbPhoneActive)) {
+        if (checkMultiWindowBypass(
+                activeTimer,
+                snap,
+                isPhoneLockActive,
+                isAppLockActive,
+                isDumbPhoneActive,
+                systemPackages,
+            )
+        ) {
             return
         }
 
@@ -538,7 +558,7 @@ class LockAccessibilityService : AccessibilityService() {
             val isExplicitRecents = eventCls.contains("Recents", ignoreCase = true) ||
                 eventCls.contains("Overview", ignoreCase = true) ||
                 (pkg in EDGE_PANEL_PACKAGES && eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-            val activeRootPkg = if (pkg in LAUNCHER_RECENTS_PACKAGES && !isExplicitRecents) {
+            val activeRootPkg = if (LockSafetyDecisions.isHomeLauncherPackage(pkg, systemPackages) && !isExplicitRecents) {
                 runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
             } else {
                 null
@@ -549,7 +569,7 @@ class LockAccessibilityService : AccessibilityService() {
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(activeRootPkg)
                 )
             val isRecentsOrEdgeUi = isExplicitRecents ||
-                (pkg in LAUNCHER_RECENTS_PACKAGES &&
+                (LockSafetyDecisions.isHomeLauncherPackage(pkg, systemPackages) &&
                     !rootIsAllowedApp &&
                     !AllowedAppSessionTracker.isTransitionFrameAllowed(pkg))
             if (isRecentsOrEdgeUi) {
@@ -611,8 +631,7 @@ class LockAccessibilityService : AccessibilityService() {
                 return
             }
             // 실제 통화 중 UI, 키보드(IME), Force OTA, Shizuku 권한 요청 팝업은 상태 머신을 깨지 않고 투명 허용
-            if ((pkg in CALL_UI_PACKAGES && callInProgress) ||
-                pkg in INPUT_METHOD_PACKAGES ||
+            if (LockSafetyDecisions.isInputMethodPackage(pkg, systemPackages) ||
                 isForceOtaInstallerAllowed ||
                 isShizukuPermissionPopupAllowed
             ) {
@@ -648,7 +667,8 @@ class LockAccessibilityService : AccessibilityService() {
             if (!isExplicitlyAllowed) {
                 maybeForceStopViaShizuku(pkg, snap)
                 restoreLockOverlayBeforeHome(
-                    performHome = pkg in SETTINGS_PACKAGES || pkg !in LAUNCHER_RECENTS_PACKAGES,
+                    performHome = pkg in SETTINGS_PACKAGES ||
+                        !LockSafetyDecisions.isHomeLauncherPackage(pkg, systemPackages),
                 )
                 return
             }
@@ -664,8 +684,7 @@ class LockAccessibilityService : AccessibilityService() {
                 return
             }
             val isTransparentSystem = pkg in SYSTEM_UI_PACKAGES ||
-                pkg in INPUT_METHOD_PACKAGES ||
-                (pkg in CALL_UI_PACKAGES && callInProgress) ||
+                LockSafetyDecisions.isInputMethodPackage(pkg, systemPackages) ||
                 isForceOtaInstallerAllowed ||
                 isShizukuPermissionPopupAllowed
             if (!isTransparentSystem) {
@@ -760,7 +779,10 @@ class LockAccessibilityService : AccessibilityService() {
         }
 
         // 5. 의미 없는 앱/제한 앱 장시간 연속 사용 감지 (15분 이상 연속 사용 시 절제 알림)
-        if (activeTimer == null && pkg !in SYSTEM_UI_PACKAGES && pkg !in LAUNCHER_RECENTS_PACKAGES && pkg !in DIALER_AND_INPUT_PACKAGES) {
+        if (activeTimer == null && pkg !in SYSTEM_UI_PACKAGES &&
+            !LockSafetyDecisions.isHomeLauncherPackage(pkg, systemPackages) &&
+            !isDialerOrInputPackage(pkg, systemPackages)
+        ) {
             val nowMs = System.currentTimeMillis()
             val isLimitedOrDistracting = pkg in DISTRACTING_NUDGE_PACKAGES ||
                 snap.promiseAppsByContract.values.any { list -> list.any { it.packageName == pkg } }
@@ -1022,6 +1044,7 @@ class LockAccessibilityService : AccessibilityService() {
         isPhoneLockActive: Boolean,
         isAppLockActive: Boolean,
         isDumbPhoneActive: Boolean,
+        systemPackages: SystemPackageSnapshot,
     ): Boolean {
         val nowMs = System.currentTimeMillis()
         val hasIndividualLocks = websiteBlockStore.appIndividualLocksFlow.value.any { it.isLockedNow(nowMs) }
@@ -1044,8 +1067,6 @@ class LockAccessibilityService : AccessibilityService() {
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused) }
             .maxOfOrNull { it.layer } ?: 0
         val bounds = Rect()
-        val callInProgress = isTelephonyCallActive()
-
         fun isWindowVisiblyActiveOrFloating(w: AccessibilityWindowInfo, rect: Rect, wPkg: String): Boolean {
             if (w.isActive || w.isFocused || hasSplitDivider) return true
             // PIP / 삼성 팝업 뷰(Freeform)처럼 실제 앱 창 크기(120x80dp 이상)이면서 전체 화면보다 작고
@@ -1073,7 +1094,11 @@ class LockAccessibilityService : AccessibilityService() {
                 w.getBoundsInScreen(bounds)
                 if (bounds.isEmpty) continue
                 val wPkg = w.root?.packageName?.toString() ?: continue
-                if (wPkg == packageName || wPkg in LAUNCHER_RECENTS_PACKAGES) continue
+                if (wPkg == packageName ||
+                    LockSafetyDecisions.isHomeLauncherPackage(wPkg, systemPackages) ||
+                    LockSafetyDecisions.isPowerMenuPackage(wPkg) ||
+                    LockSafetyDecisions.isKeyguardSurfacePackage(wPkg)
+                ) continue
                 if (!isWindowVisiblyActiveOrFloating(w, bounds, wPkg)) continue
                 val otaAllowed = wPkg in UNINSTALL_PACKAGES &&
                     nowMs < allowForceOtaInstallerUntilMs &&
@@ -1083,8 +1108,8 @@ class LockAccessibilityService : AccessibilityService() {
                 val allowed = wPkg in snap.settings.allowedApps ||
                     wPkg in tempAllowed ||
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(wPkg) ||
-                    (wPkg in CALL_UI_PACKAGES && callInProgress) ||
-                    wPkg in INPUT_METHOD_PACKAGES ||
+                    LockSafetyDecisions.isAlwaysAllowedPackage(wPkg, systemPackages) ||
+                    LockSafetyDecisions.isInputMethodPackage(wPkg, systemPackages) ||
                     helperAllowed ||
                     otaAllowed
                 if (!allowed) {
@@ -1101,7 +1126,11 @@ class LockAccessibilityService : AccessibilityService() {
                 w.getBoundsInScreen(bounds)
                 if (bounds.isEmpty) continue
                 val wPkg = w.root?.packageName?.toString() ?: continue
-                if (wPkg == packageName || wPkg in LAUNCHER_RECENTS_PACKAGES) continue
+                if (wPkg == packageName ||
+                    LockSafetyDecisions.isHomeLauncherPackage(wPkg, systemPackages) ||
+                    LockSafetyDecisions.isPowerMenuPackage(wPkg) ||
+                    LockSafetyDecisions.isKeyguardSurfacePackage(wPkg)
+                ) continue
                 if (!isWindowVisiblyActiveOrFloating(w, bounds, wPkg)) continue
                 val otaAllowed = wPkg in UNINSTALL_PACKAGES &&
                     nowMs < allowForceOtaInstallerUntilMs &&
@@ -1110,8 +1139,8 @@ class LockAccessibilityService : AccessibilityService() {
                     AllowedAppSessionTracker.isSystemHelperPackage(this, wPkg)
                 val allowed = wPkg in snap.settings.allowedApps ||
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(wPkg) ||
-                    (wPkg in CALL_UI_PACKAGES && callInProgress) ||
-                    wPkg in INPUT_METHOD_PACKAGES ||
+                    LockSafetyDecisions.isAlwaysAllowedPackage(wPkg, systemPackages) ||
+                    LockSafetyDecisions.isInputMethodPackage(wPkg, systemPackages) ||
                     helperAllowed ||
                     otaAllowed
                 if (!allowed) {
@@ -1136,7 +1165,11 @@ class LockAccessibilityService : AccessibilityService() {
                 w.getBoundsInScreen(bounds)
                 if (bounds.isEmpty) continue
                 val wPkg = w.root?.packageName?.toString() ?: continue
-                if (wPkg == packageName || wPkg in LAUNCHER_RECENTS_PACKAGES) continue
+                if (wPkg == packageName ||
+                    LockSafetyDecisions.isHomeLauncherPackage(wPkg, systemPackages) ||
+                    LockSafetyDecisions.isAlwaysAllowedPackage(wPkg, systemPackages) ||
+                    LockSafetyDecisions.isInputMethodPackage(wPkg, systemPackages)
+                ) continue
                 if (!isWindowVisiblyActiveOrFloating(w, bounds, wPkg)) continue
                 val blockedByAppLock = wPkg in appLockBlockedSet
                 val blockedByIndividual = hasIndividualLocks && websiteBlockStore.isAppIndividuallyLockedNow(wPkg, nowMs)
@@ -1162,19 +1195,20 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun maybeForceStopViaShizuku(pkg: String, snap: GuardSnapshot) {
         if (pkg == ShizukuGrayscaleController.SHIZUKU_PACKAGE) return
+        if (!LockSafetyDecisions.shouldForceStopPackage(pkg, currentSystemPackages())) return
         if (AllowedAppSessionTracker.isCurrentlyAllowedPackage(pkg)) return
         if (!snap.settings.shizukuStrictLockEnabled || !ShizukuGrayscaleController.hasShizukuPermission()) {
             return
         }
         val now = System.currentTimeMillis()
         val prev = lastForceStopAt[pkg] ?: 0L
-        if (now - prev < 100L) return
+        if (!LockSafetyDecisions.forceStopCooldownElapsed(prev, now)) return
         if (!forceStopInFlight.add(pkg)) return
         lastForceStopAt[pkg] = now
         scope.launch(Dispatchers.IO) {
             try {
                 if (!AllowedAppSessionTracker.isCurrentlyAllowedPackage(pkg)) {
-                    ShizukuGrayscaleController.forceStopPackageViaShizuku(pkg)
+                    ShizukuGrayscaleController.forceStopPackageViaShizuku(this@LockAccessibilityService, pkg)
                 }
             } finally {
                 forceStopInFlight.remove(pkg)
@@ -1691,48 +1725,40 @@ class LockAccessibilityService : AccessibilityService() {
     }
 
     private fun isPowerMenuEvent(event: AccessibilityEvent, pkg: String): Boolean {
-        if (pkg !in POWER_MENU_PACKAGES) return false
-        val cls = event.className?.toString().orEmpty()
-        if (cls.contains("GlobalActions", ignoreCase = true) ||
-            cls.contains("Shutdown", ignoreCase = true) ||
-            cls.contains("PowerOff", ignoreCase = true) ||
-            cls.contains("PowerDialog", ignoreCase = true)
-        ) {
-            return true
+        if (!LockSafetyDecisions.isPowerMenuPackage(pkg)) return false
+        val visibleText = buildList {
+            event.text?.forEach { add(it.toString()) }
+            event.contentDescription?.toString()?.let(::add)
+            addAll(visibleNodeText(runCatching { rootInActiveWindow }.getOrNull()))
         }
-        val eventText = buildString {
-            event.text?.forEach { append(it).append(' ') }
-            event.contentDescription?.let { append(it) }
-        }
-        if (POWER_MENU_KEYWORDS.any { eventText.contains(it, ignoreCase = true) }) {
-            return true
-        }
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
-        if (root.packageName?.toString() !in POWER_MENU_PACKAGES) return false
-        return POWER_MENU_KEYWORDS.any { kw ->
-            !runCatching { root.findAccessibilityNodeInfosByText(kw) }.getOrNull().isNullOrEmpty()
-        }
+        return LockSafetyDecisions.isPowerMenuEvent(
+            packageName = pkg,
+            className = event.className?.toString().orEmpty(),
+            visibleText = visibleText,
+        )
     }
 
-    private fun dismissPowerMenuFast(restoreOverlay: Boolean) {
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        if (restoreOverlay && !LockScreenService.isPhoneCallActive && keyguardManager?.isKeyguardLocked != true) {
-            LockScreenService.requestRestoreOverlay(this)
-        }
-        powerMenuDismissJob?.cancel()
-        powerMenuDismissJob = scope.launch {
-            val delays = longArrayOf(20L, 30L, 45L, 65L, 90L)
-            for (d in delays) {
-                delay(d)
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                if (restoreOverlay && !LockScreenService.isPhoneCallActive && keyguardManager?.isKeyguardLocked != true) {
-                    LockScreenService.requestRestoreOverlay(this@LockAccessibilityService)
-                }
+    private fun visibleNodeText(root: AccessibilityNodeInfo?): List<String> {
+        if (root == null || !root.isVisibleToUser) return emptyList()
+        val result = mutableListOf<String>()
+        val pending = ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < MAX_VISIBLE_NODE_SCAN) {
+            val node = pending.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+            node.text?.toString()?.let(result::add)
+            node.contentDescription?.toString()?.let(result::add)
+            for (index in 0 until node.childCount) {
+                node.getChild(index)?.let(pending::addLast)
             }
         }
+        return result
     }
 
     private fun dismissSystemUiFast() {
+        if (powerManager?.isInteractive != true) return
         val dismissAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
         } else {
@@ -1749,6 +1775,7 @@ class LockAccessibilityService : AccessibilityService() {
             val delays = longArrayOf(20L, 25L, 30L, 40L, 50L)
             delays.forEachIndexed { idx, d ->
                 delay(d)
+                if (powerManager?.isInteractive != true) return@launch
                 val nowLockedOnKeyguard = keyguardManager?.isKeyguardLocked == true
                 val activeWindows = windows.orEmpty()
                 val hasSystemUiShade = activeWindows.any { w ->
@@ -1771,7 +1798,7 @@ class LockAccessibilityService : AccessibilityService() {
     }
 
     private fun isRecentsScreenActive(pkg: String?, cls: String): Boolean {
-        if (pkg !in LAUNCHER_RECENTS_PACKAGES) return false
+        if (pkg == null || !LockSafetyDecisions.isHomeLauncherPackage(pkg, currentSystemPackages())) return false
         return cls.contains("Recents", ignoreCase = true) ||
             cls.contains("Overview", ignoreCase = true)
     }
@@ -1809,7 +1836,8 @@ class LockAccessibilityService : AccessibilityService() {
             }
             startGrayscaleWatchdog()
         } else {
-            val isLauncherOrRecents = foregroundPkg in LAUNCHER_RECENTS_PACKAGES
+            val isLauncherOrRecents = foregroundPkg != null &&
+                LockSafetyDecisions.isHomeLauncherPackage(foregroundPkg, currentSystemPackages())
             val isRecents = isRecentsScreenActive(foregroundPkg, foregroundCls)
             if (!isLauncherOrRecents) {
                 // 다른 일반 앱(카톡·크롬·설정·DeepOff 등)으로 전환되면 대기 없이 0ms 즉시 흑백 해제!
@@ -1826,6 +1854,7 @@ class LockAccessibilityService : AccessibilityService() {
                 grayscaleRestoreJob?.cancel()
                 grayscaleRestoreJob = scope.launch(Dispatchers.IO) {
                     delay(if (isRecents) 220L else 120L)
+                    if (powerManager?.isInteractive != true) return@launch
                     val curPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
                         ?: lastForegroundAppPkg
                     val curSnap = snapshot
@@ -1844,7 +1873,12 @@ class LockAccessibilityService : AccessibilityService() {
         if (grayscaleWatchJob?.isActive == true) return
         grayscaleWatchJob = scope.launch(Dispatchers.IO) {
             while (true) {
-                delay(100L)
+                if (powerManager?.isInteractive != true) {
+                    delay(1_000L)
+                    continue
+                }
+                delay(1_000L)
+                if (powerManager?.isInteractive != true) continue
                 val curSnap = snapshot
                 if (curSnap.settings.fullScreenGrayscaleEnabled) {
                     ShizukuGrayscaleController.ensureGrayscaleApplied(this@LockAccessibilityService)
@@ -1862,7 +1896,7 @@ class LockAccessibilityService : AccessibilityService() {
                 }
                 val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
                 val effectivePkg = if (activeRootPkg != null &&
-                    activeRootPkg !in DIALER_AND_INPUT_PACKAGES &&
+                    !isDialerOrInputPackage(activeRootPkg, currentSystemPackages()) &&
                     activeRootPkg !in SYSTEM_UI_PACKAGES
                 ) {
                     lastForegroundAppPkg = activeRootPkg
@@ -1895,7 +1929,6 @@ class LockAccessibilityService : AccessibilityService() {
         }
         LowStimulusOverlay.hide(this)
         shadeDismissJob?.cancel()
-        powerMenuDismissJob?.cancel()
         lastForceStopAt.clear()
         forceStopInFlight.clear()
         scope.cancel()
@@ -1916,28 +1949,8 @@ class LockAccessibilityService : AccessibilityService() {
             "com.android.systemui",
             "miui.systemui.plugin",
         )
-        private val QUICK_SETTINGS_KEYWORDS = listOf(
-            "빠른 설정",
-            "Quick settings",
-            "비행기 탑승 모드",
-            "Airplane mode",
-            "모바일 데이터",
-            "Mobile data",
-        )
-        private val POWER_MENU_PACKAGES = setOf(
-            "com.android.systemui",
-            "android",
-            "com.samsung.android.globalactions",
-            "com.samsung.android.sidekey",
-        )
-        private val POWER_MENU_KEYWORDS = listOf(
-            "전원 끄기",
-            "다시 시작",
-            "안전 모드",
-            "Power off",
-            "Restart",
-            "Safe mode",
-        )
+        private const val SYSTEM_PACKAGE_REFRESH_MS = 30_000L
+        private const val MAX_VISIBLE_NODE_SCAN = 2_000
         private val SETTINGS_PACKAGES = setOf(
             "com.android.settings",
             "com.samsung.android.settings",
@@ -1963,43 +1976,9 @@ class LockAccessibilityService : AccessibilityService() {
             "com.android.chrome",
             "com.sec.android.app.sbrowser",
         )
-        private val LAUNCHER_RECENTS_PACKAGES = setOf(
-            "com.sec.android.app.launcher",
-            "com.google.android.apps.nexuslauncher",
-            "com.android.launcher3",
-            "com.miui.home",
-        )
         private val EDGE_PANEL_PACKAGES = setOf(
             "com.samsung.android.app.cocktailbarservice",
             "com.samsung.android.app.appsedge",
-        )
-        private val CALL_UI_PACKAGES = setOf(
-            "com.android.phone",
-            "com.samsung.android.dialer",
-            "com.samsung.android.incallui",
-            "com.android.incallui",
-            "com.android.dialer",
-            "com.google.android.dialer",
-            "com.android.server.telecom",
-        )
-        private val INPUT_METHOD_PACKAGES = setOf(
-            "com.samsung.android.honeyboard",
-            "com.google.android.inputmethod.latin",
-            "com.naver.android.nboard",
-            "com.navercorp.android.smartboard",
-            "com.android.inputmethod.latin",
-        )
-        private val DIALER_AND_INPUT_PACKAGES = setOf(
-            "com.android.phone",
-            "com.samsung.android.dialer",
-            "com.samsung.android.incallui",
-            "com.android.incallui",
-            "com.google.android.dialer",
-            "com.samsung.android.honeyboard",
-            "com.google.android.inputmethod.latin",
-            "com.naver.android.nboard",
-            "com.navercorp.android.smartboard",
-            "com.android.inputmethod.latin",
         )
         private val ALLOWED_APP_HELPER_PACKAGES = setOf(
             "com.google.android.permissioncontroller",
