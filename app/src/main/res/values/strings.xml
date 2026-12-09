@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">DeepOff</string>
     <string name="accessibility_service_label">DeepOff 집중 보호</string>
-    <string name="accessibility_service_description">철벽 모드(전원 메뉴·알림창·분할화면 우회 방지), 숏폼 차단(유튜브 쇼츠·인스타 릴스·틱톡), 앱 사용량 제한 및 고급 차단 기능을 수행합니다.</string>
+    <string name="accessibility_service_description">철벽 모드(알림창·분할화면 우회 방지), 숏폼 차단(유튜브 쇼츠·인스타 릴스·틱톡), 앱 사용량 제한 및 고급 차단 기능을 수행합니다.</string>
     <string name="lock_notification_channel_name">잠금 및 집중 상태</string>
     <string name="reminder_notification_channel_name">예약 잠금 미리 알림</string>
     <string name="quick_tile_label">DeepOff 잠금</string>

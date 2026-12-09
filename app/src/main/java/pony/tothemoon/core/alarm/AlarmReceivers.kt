@@ -3,23 +3,11 @@ package pony.tothemoon.core.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.util.Log
 import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +22,14 @@ import pony.tothemoon.core.model.AppInfo
 import pony.tothemoon.core.model.LockTrigger
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
+import pony.tothemoon.core.safety.LockSafetyDecisions
+import pony.tothemoon.core.safety.ReceiverExecutionSafety
+import pony.tothemoon.core.safety.ReminderDelivery
 import pony.tothemoon.feature.timer.service.LockController
+import pony.tothemoon.focusguard.MainActivity
+import pony.tothemoon.focusguard.R
 import pony.tothemoon.focusguard.core.time.BootSession
+import pony.tothemoon.focusguard.initializer.REMINDER_NOTIFICATION_CHANNEL_ID
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -55,11 +49,26 @@ class AlarmReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         scope.launch {
             try {
-                when (intent.action) {
-                    ACTION_ALARM_ALERT -> {
-                        val lockId = intent.getIntExtra(EXTRA_RESERVED_LOCK_ID, -1)
-                        val entity = if (lockId != -1) reservedLockDao.getById(lockId) else null
-                        if (entity != null && entity.isEnabled) {
+                ReceiverExecutionSafety.runSafely(
+                    onError = { error -> Log.e(TAG, "알람 리시버 처리 중 예외", error) },
+                ) {
+                    handleAction(context, intent)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private suspend fun handleAction(context: Context, intent: Intent) {
+        when (intent.action) {
+            ACTION_ALARM_ALERT -> {
+                val lockId = intent.getIntExtra(EXTRA_RESERVED_LOCK_ID, -1)
+                val entity = if (lockId != -1) reservedLockDao.getById(lockId) else null
+                if (entity != null && entity.isEnabled) {
+                    ReservationAlarmSafety.runWithReschedule(
+                        isOneTime = entity.isOneTime,
+                        action = {
                             val totalDurationMs = lockScheduler.computeDurationMillis(entity)
                             if (totalDurationMs > 0L) {
                                 val currentSettings = appSettingPreference.settingsFlow.first()
@@ -142,82 +151,108 @@ class AlarmReceiver : BroadcastReceiver() {
                                     }
                                 }
                             }
-                            if (entity.isOneTime) {
-                                reservedLockDao.update(entity.copy(isEnabled = false))
-                                lockScheduler.cancelReservedLock(entity.id)
-                            } else {
-                                lockScheduler.scheduleReservedLock(entity)
-                            }
-                        }
-                    }
+                        },
+                        disableOneTime = {
+                            reservedLockDao.update(entity.copy(isEnabled = false))
+                            lockScheduler.cancelReservedLock(entity.id)
+                        },
+                        reschedule = { lockScheduler.scheduleReservedLock(entity) },
+                        onFailure = { error ->
+                            Log.e(TAG, "Reserved alarm handling failed for lock ${entity.id}", error)
+                        },
+                    )
+                }
+            }
 
-                    ACTION_REMINDER -> {
-                        val lockId = intent.getIntExtra(EXTRA_RESERVED_LOCK_ID, -1)
-                        val entity = if (lockId != -1) reservedLockDao.getById(lockId) else null
-                        if (entity != null && entity.isEnabled && entity.hasReminder) {
-                            val reminderIntent = Intent(context, ReminderActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ACTION_REMINDER -> {
+                val lockId = intent.getIntExtra(EXTRA_RESERVED_LOCK_ID, -1)
+                val entity = if (lockId != -1) reservedLockDao.getById(lockId) else null
+                if (entity != null && entity.isEnabled && entity.hasReminder) {
+                    when (LockSafetyDecisions.reminderDelivery()) {
+                        ReminderDelivery.NOTIFICATION -> {
+                            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 putExtra(EXTRA_RESERVED_LOCK_ID, lockId)
                             }
-                            context.startActivity(reminderIntent)
-                        }
-                    }
-
-                    ACTION_REACTIVATE -> {
-                        val active = timerPreference.activeTimerFlow.first()
-                        if (active != null && active.isActive()) {
-                            lockController.restoreActiveLock(active)
-                        }
-                    }
-
-                    Intent.ACTION_TIME_CHANGED -> {
-                        val autoTime = Settings.Global.getInt(context.contentResolver, Settings.Global.AUTO_TIME, -1)
-                        val active = timerPreference.activeTimerFlow.first()
-                        if (active != null && autoTime == 0) {
-                            timerPreference.recordTimeTamper(System.currentTimeMillis())
-                        }
-                        lockScheduler.resyncAllEnabledLocks()
-                    }
-
-                    Intent.ACTION_BOOT_COMPLETED,
-                    Intent.ACTION_MY_PACKAGE_REPLACED,
-                    Intent.ACTION_TIMEZONE_CHANGED,
-                    "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
-                    -> {
-                        lockScheduler.resyncAllEnabledLocks()
-                        val settings = appSettingPreference.settingsFlow.first()
-                        val termsPrefs = context.getSharedPreferences("deepoff_terms_prefs", Context.MODE_PRIVATE)
-                        val hadAccessibility = termsPrefs.getBoolean("accessibility_was_enabled", false)
-                        if (pony.tothemoon.feature.timer.service.ShizukuGrayscaleController.hasShizukuPermission()) {
-                            if (hadAccessibility || settings.shizukuStrictLockEnabled) {
-                                pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
-                                    .ensureAccessibilityEnabledViaShizuku(context)
+                            val pendingIntent = PendingIntent.getActivity(
+                                context,
+                                lockId,
+                                openAppIntent,
+                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                            )
+                            val notification = NotificationCompat.Builder(context, REMINDER_NOTIFICATION_CHANNEL_ID)
+                                .setSmallIcon(R.drawable.ic_tile_lock)
+                                .setContentTitle("예약 잠금이 10분 후 시작돼요")
+                                .setContentText("진행 중인 작업을 마무리해 주세요.")
+                                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                                .setContentIntent(pendingIntent)
+                                .setAutoCancel(true)
+                                .setOnlyAlertOnce(true)
+                                .build()
+                            runCatching {
+                                context.getSystemService(NotificationManager::class.java)
+                                    ?.notify(REMINDER_NOTIFICATION_ID_BASE + lockId, notification)
+                            }.onFailure { error ->
+                                Log.w(TAG, "Could not post reminder notification for lock $lockId", error)
                             }
-                            if (settings.shizukuStrictLockEnabled) {
-                                pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
-                                    .enforceAutoTimeViaShizuku()
-                            }
-                        }
-                        // 버전업(APK 업데이트) 또는 재부팅 후에도 진행 중인 잠금·뽀모도로·바보폰 세션은 절대 취소하지 않고 즉시 복원!
-                        val active = timerPreference.activeTimerFlow.first()
-                        if (active != null) {
-                            if (active.isActive()) {
-                                lockController.restoreActiveLock(active)
-                            } else {
-                                lockController.completeLock(active, recordUsage = true)
-                            }
-                        } else if (settings.isDumbPhoneActive()) {
-                            lockController.bringAppToFront()
                         }
                     }
                 }
-            } finally {
-                pendingResult.finish()
+            }
+
+            ACTION_REACTIVATE -> {
+                val active = timerPreference.activeTimerFlow.first()
+                if (active != null && active.isActive()) {
+                    lockController.restoreActiveLock(active)
+                }
+            }
+
+            Intent.ACTION_TIME_CHANGED -> {
+                val autoTime = Settings.Global.getInt(context.contentResolver, Settings.Global.AUTO_TIME, -1)
+                val active = timerPreference.activeTimerFlow.first()
+                if (active != null && autoTime == 0) {
+                    timerPreference.recordTimeTamper(System.currentTimeMillis())
+                }
+                lockScheduler.resyncAllEnabledLocks()
+            }
+
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
+            -> {
+                lockScheduler.resyncAllEnabledLocks()
+                val settings = appSettingPreference.settingsFlow.first()
+                val termsPrefs = context.getSharedPreferences("deepoff_terms_prefs", Context.MODE_PRIVATE)
+                val hadAccessibility = termsPrefs.getBoolean("accessibility_was_enabled", false)
+                if (pony.tothemoon.feature.timer.service.ShizukuGrayscaleController.hasShizukuPermission()) {
+                    if (hadAccessibility || settings.shizukuStrictLockEnabled) {
+                        pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
+                            .ensureAccessibilityEnabledViaShizuku(context)
+                    }
+                    if (settings.shizukuStrictLockEnabled) {
+                        pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
+                            .enforceAutoTimeViaShizuku()
+                    }
+                }
+                // 버전업(APK 업데이트) 또는 재부팅 후에도 진행 중인 잠금·뽀모도로·바보폰 세션은 절대 취소하지 않고 즉시 복원!
+                val active = timerPreference.activeTimerFlow.first()
+                if (active != null) {
+                    if (active.isActive()) {
+                        lockController.restoreActiveLock(active)
+                    } else {
+                        lockController.completeLock(active, recordUsage = true)
+                    }
+                } else if (settings.isDumbPhoneActive()) {
+                    lockController.bringAppToFront()
+                }
             }
         }
     }
 
     companion object {
+        private const val TAG = "AlarmReceiver"
+        private const val REMINDER_NOTIFICATION_ID_BASE = 20_000
         const val ACTION_ALARM_ALERT = "pony.tothemoon.focusguard.ALARM_ALERT"
         const val ACTION_REMINDER = "pony.tothemoon.focusguard.REMINDER"
         const val ACTION_REACTIVATE = "pony.tothemoon.focusguard.REACTIVATE"
@@ -250,38 +285,5 @@ class PromiseWindowReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_CLOSE_PROMISE_WINDOW = "CLOSE_PROMISE_WINDOW"
         const val EXTRA_USAGE_ID = "usage_id"
-    }
-}
-
-class ReminderActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = "10분 후 예약 잠금이 시작됩니다",
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "진행 중인 작업을 마무리해 주세요.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(onClick = { finish() }) {
-                            Text("확인")
-                        }
-                    }
-                }
-            }
-        }
     }
 }

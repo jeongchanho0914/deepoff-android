@@ -29,7 +29,7 @@ class NotificationInitializer : Initializer<Unit> {
         val reminderChannel = NotificationChannel(
             REMINDER_NOTIFICATION_CHANNEL_ID,
             context.getString(R.string.reminder_notification_channel_name),
-            NotificationManager.IMPORTANCE_HIGH,
+            NotificationManager.IMPORTANCE_DEFAULT,
         )
         val nudgeChannel = NotificationChannel(
             NUDGE_NOTIFICATION_CHANNEL_ID,

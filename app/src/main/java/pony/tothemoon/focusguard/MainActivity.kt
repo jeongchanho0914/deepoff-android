@@ -1,7 +1,9 @@
 package pony.tothemoon.focusguard
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,8 +74,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import pony.tothemoon.core.license.LicenseStatus
+import pony.tothemoon.core.safety.LockSafetyDecisions
 import pony.tothemoon.feature.timer.service.LockController
 import pony.tothemoon.focusguard.ui.AuthGateScreen
 import pony.tothemoon.focusguard.ui.BlockTab
@@ -185,6 +189,7 @@ class MainActivity : ComponentActivity() {
                             DeepOffOnboardingScreen(
                                 hasUsageStatsPermission = state.permissions.usageStats,
                                 onComplete = {
+                                    requestReadPhoneStatePermissionIfNeeded()
                                     termsPrefs.edit()
                                         .putBoolean("onboarding_completed_v1", true)
                                         .putBoolean("terms_accepted_v1", true)
@@ -696,5 +701,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun requestReadPhoneStatePermissionIfNeeded() {
+        val isGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.READ_PHONE_STATE,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (LockSafetyDecisions.shouldRequestReadPhoneState(isGranted)) {
+            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), REQUEST_READ_PHONE_STATE)
+        }
+    }
+
+    companion object {
+        private const val REQUEST_READ_PHONE_STATE = 9102
     }
 }
