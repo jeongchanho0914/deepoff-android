@@ -112,6 +112,8 @@ data class AppSettingsSnapshot(
     val customBehaviorKeywords: Set<String> = emptySet(),
     val blockedInputKeywords: Set<String> = emptySet(),
     val blockIncognitoEnabled: Boolean = false,
+    /** 차단 › 앱 안 브라우저에서도 막기: inspect the in-app browsers of KakaoTalk, Instagram, … (default on). */
+    val inAppBrowserBlockEnabled: Boolean = true,
     val autoLockOnChargingEnabled: Boolean = false,
     val quoteCategory: String = "CALM", // CALM, HARDCORE, CUSTOM
     val blockedAttemptCount: Int = 0,
@@ -246,6 +248,7 @@ class AppSettingPreference @Inject constructor(
         val CUSTOM_BEHAVIOR_KEYWORDS = stringSetPreferencesKey("beta_custom_behavior_keywords")
         val BLOCKED_INPUT_KEYWORDS = stringSetPreferencesKey("beta_blocked_input_keywords")
         val BLOCK_INCOGNITO = booleanPreferencesKey("beta_block_incognito")
+        val IN_APP_BROWSER_BLOCK = booleanPreferencesKey("in_app_browser_block")
         val AUTO_LOCK_CHARGING = booleanPreferencesKey("auto_lock_charging")
         val QUOTE_CATEGORY = stringPreferencesKey("quote_category")
         val BLOCKED_ATTEMPT_COUNT = intPreferencesKey("blocked_attempt_count")
@@ -311,6 +314,7 @@ class AppSettingPreference @Inject constructor(
             customBehaviorKeywords = prefs[Keys.CUSTOM_BEHAVIOR_KEYWORDS] ?: emptySet(),
             blockedInputKeywords = prefs[Keys.BLOCKED_INPUT_KEYWORDS] ?: emptySet(),
             blockIncognitoEnabled = prefs[Keys.BLOCK_INCOGNITO] ?: false,
+            inAppBrowserBlockEnabled = prefs[Keys.IN_APP_BROWSER_BLOCK] ?: true,
             autoLockOnChargingEnabled = prefs[Keys.AUTO_LOCK_CHARGING] ?: false,
             quoteCategory = prefs[Keys.QUOTE_CATEGORY] ?: "CALM",
             blockedAttemptCount = prefs[Keys.BLOCKED_ATTEMPT_COUNT] ?: 0,
@@ -426,6 +430,10 @@ class AppSettingPreference @Inject constructor(
 
     suspend fun setSnsLowStimulusApps(apps: Set<String>) {
         context.appSettingDataStore.edit { it[Keys.SNS_LOW_STIMULUS_APPS] = apps }
+    }
+
+    suspend fun setInAppBrowserBlock(enabled: Boolean) {
+        context.appSettingDataStore.edit { it[Keys.IN_APP_BROWSER_BLOCK] = enabled }
     }
 
     suspend fun setBlockIncognito(enabled: Boolean) {

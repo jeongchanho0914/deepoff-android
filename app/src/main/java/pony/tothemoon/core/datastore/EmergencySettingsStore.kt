@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import pony.tothemoon.core.safety.EmergencySettingsSource
 import pony.tothemoon.core.safety.EmergencyUnlockSettings
+import pony.tothemoon.focusguard.ui.screens.model.LockConfirmPolicy
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,6 +31,14 @@ class EmergencySettingsStore @Inject constructor(
 ) : EmergencySettingsSource {
     private val enabledKey = booleanPreferencesKey("emergency_unlock_enabled")
     private val waitMinutesKey = intPreferencesKey("emergency_wait_minutes")
+    private val confirmBeforeLockKey = booleanPreferencesKey("confirm_before_lock")
+
+    /** 설정 › 잠금 › 잠그기 전에 확인 (default on). The lock-confirm sheet's "다음부터 묻지 않기" turns it off. */
+    val confirmBeforeLockFlow: Flow<Boolean> = context.emergencyDataStore.data.map { it[confirmBeforeLockKey] ?: true }
+
+    suspend fun setConfirmBeforeLock(enabled: Boolean) {
+        context.emergencyDataStore.edit { it[confirmBeforeLockKey] = enabled }
+    }
 
     val settingsFlow: Flow<EmergencyUnlockSettings> = context.emergencyDataStore.data.map { prefs ->
         EmergencyUnlockSettings(
@@ -43,7 +52,11 @@ class EmergencySettingsStore @Inject constructor(
     override suspend fun current(): EmergencyUnlockSettings = settingsFlow.first()
 
     suspend fun setEnabled(enabled: Boolean) {
-        context.emergencyDataStore.edit { it[enabledKey] = enabled }
+        context.emergencyDataStore.edit {
+            it[enabledKey] = enabled
+            // Turning emergency unlock off always brings the lock-confirm question back (DESIGN.md §9).
+            it[confirmBeforeLockKey] = LockConfirmPolicy.confirmBeforeLockAfterEmergencyChange(enabled, it[confirmBeforeLockKey] ?: true)
+        }
     }
 
     /** Stores [minutes] clamped to 5 minutes through 3 hours. */
