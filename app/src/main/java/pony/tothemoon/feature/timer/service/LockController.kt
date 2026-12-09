@@ -18,6 +18,10 @@ import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.TimerInfo
 import pony.tothemoon.core.safety.EmergencyUnlockPolicy
+import pony.tothemoon.core.safety.FriendUnlockDecision
+import pony.tothemoon.core.safety.FriendUnlockPolicy
+import pony.tothemoon.core.safety.UnlockRequest
+import pony.tothemoon.focusguard.social.FriendUnlockLocalStore
 import pony.tothemoon.core.safety.EmergencyUnlockState
 import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.core.safety.ForegroundServiceStartSafety
@@ -35,6 +39,7 @@ class LockController @Inject constructor(
     private val lockUsageDao: LockUsageDao,
     private val lockScheduler: LockScheduler,
     private val json: Json,
+    private val friendUnlockStore: FriendUnlockLocalStore,
 ) {
     suspend fun startLock(timerInfo: TimerInfo) {
         if (!timerInfo.isActive()) return
@@ -111,6 +116,26 @@ class LockController @Inject constructor(
             BootSession.currentBootCount,
         )
         if (state != EmergencyUnlockState.Ready) return false
+        completeLock(timer, recordUsage = true, endedEarly = true)
+        return true
+    }
+
+    /**
+     * 친구 승인 해제: 이 잠금 세션을 위해 보낸, 승인된 요청 하나로만 지금 잠금을 끝낸다.
+     * 세션·상태·만료·사용 여부는 [FriendUnlockPolicy.decide]가 판단하고, 쓴 요청은 해제 전에 저장해 재사용을 막는다.
+     * 비상 해제와 같이 일찍 끝난 기록(깨진 세션)으로 남는다. 통화·알람 허용 로직은 건드리지 않는다.
+     */
+    suspend fun completeFriendApprovedUnlock(request: UnlockRequest, myUid: String): Boolean {
+        val timer = timerPreference.activeTimerFlow.first() ?: return false
+        val decision = FriendUnlockPolicy.decide(
+            request = request,
+            myUid = myUid,
+            currentLockSessionId = FriendUnlockPolicy.lockSessionId(timer.startWallTimeMs),
+            consumedIds = friendUnlockStore.consumedIds(),
+        )
+        if (decision != FriendUnlockDecision.Unlock) return false
+        friendUnlockStore.markConsumed(request.id)
+        friendUnlockStore.clearPending()
         completeLock(timer, recordUsage = true, endedEarly = true)
         return true
     }

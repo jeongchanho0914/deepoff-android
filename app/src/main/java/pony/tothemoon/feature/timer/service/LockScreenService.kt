@@ -125,6 +125,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     @Inject lateinit var timerPreference: TimerPreference
     @Inject lateinit var appSettingPreference: AppSettingPreference
     @Inject lateinit var lockController: LockController
+    @Inject lateinit var friendUnlockRepository: pony.tothemoon.focusguard.social.FriendUnlockRepository
 
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     override val savedStateRegistry: SavedStateRegistry
@@ -439,6 +440,21 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                             lifecycleScope.launch {
                                 if (lockController.completeEmergencyUnlock()) stopSelf()
                             }
+                        },
+                        friendUnlockContent = {
+                            FriendUnlockSection(
+                                timer = liveTimer,
+                                repository = friendUnlockRepository,
+                                onApproved = { request ->
+                                    lifecycleScope.launch {
+                                        if (lockController.completeFriendApprovedUnlock(request, friendUnlockRepository.currentUid())) {
+                                            friendUnlockRepository.remove(request.id)
+                                            stopSelf()
+                                        }
+                                    }
+                                },
+                                fontSizeSp = 13,
+                            )
                         },
                         onLaunchAllowedApp = { pkg -> launchAllowedApp(pkg) },
                         onAdvancePomodoroPhase = { nextTimer ->
@@ -864,6 +880,7 @@ private fun EmergencyActions(
     fontSizeSp: Int,
     horizontalPaddingDp: Int,
     verticalPaddingDp: Int,
+    friendUnlockContent: @Composable () -> Unit = {},
 ) {
     var state by remember(timer.emergencyWait) { mutableStateOf<EmergencyUnlockState>(EmergencyUnlockState.Idle) }
     LaunchedEffect(timer.emergencyWait) {
@@ -943,6 +960,8 @@ private fun EmergencyActions(
                 )
             }
         }
+        // 친구 승인은 30분 대기의 대안 경로다. 긴급 통화 버튼은 그대로 위에 남는다.
+        friendUnlockContent()
     }
 }
 
@@ -954,6 +973,7 @@ private fun LiquidGlassLockOverlay(
     onBeginEmergencyWait: () -> Unit,
     onCancelEmergencyWait: () -> Unit,
     onEmergencyUnlock: () -> Unit,
+    friendUnlockContent: @Composable () -> Unit,
     onLaunchAllowedApp: (String) -> Unit,
     onAdvancePomodoroPhase: (TimerInfo) -> Unit,
     onRecordCompletion: () -> Unit,
@@ -1313,6 +1333,7 @@ private fun LiquidGlassLockOverlay(
                                     fontSizeSp = 12,
                                     horizontalPaddingDp = 20,
                                     verticalPaddingDp = 9,
+                                    friendUnlockContent = friendUnlockContent,
                                 )
                             }
                         }
@@ -1525,6 +1546,7 @@ private fun LiquidGlassLockOverlay(
                             fontSizeSp = 13,
                             horizontalPaddingDp = 24,
                             verticalPaddingDp = 11,
+                            friendUnlockContent = friendUnlockContent,
                         )
                     }
                         }

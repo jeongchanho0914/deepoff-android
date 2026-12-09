@@ -126,6 +126,7 @@ class MainViewModel @Inject constructor(
     private val lockController: LockController,
     private val authRepository: AuthRepository,
     private val leaderboardRepository: LeaderboardRepository,
+    private val friendUnlockRepository: pony.tothemoon.focusguard.social.FriendUnlockRepository,
     private val websiteBlockStore: WebsiteBlockStore,
     private val remoteControlRepository: RemoteControlRepository,
 ) : ViewModel() {
@@ -855,6 +856,28 @@ class MainViewModel @Inject constructor(
     }
 
     fun refreshLeaderboard() = refreshFriends()
+
+    private val _incomingUnlockRequests = MutableStateFlow<List<pony.tothemoon.core.safety.UnlockRequest>>(emptyList())
+    val incomingUnlockRequests: StateFlow<List<pony.tothemoon.core.safety.UnlockRequest>> = _incomingUnlockRequests.asStateFlow()
+    private var unlockWatchJob: kotlinx.coroutines.Job? = null
+
+    /** Friends screen visible -> listen to unlock requests addressed to me; hidden -> stop the listener. */
+    fun watchUnlockRequests(watching: Boolean) {
+        unlockWatchJob?.cancel()
+        unlockWatchJob = null
+        if (!watching) return
+        unlockWatchJob = viewModelScope.launch {
+            friendUnlockRepository.observeIncoming().collect { _incomingUnlockRequests.value = it }
+        }
+    }
+
+    fun respondToUnlockRequest(requestId: String, approve: Boolean) {
+        viewModelScope.launch {
+            friendUnlockRepository.respond(requestId, approve)
+                .onSuccess { _leaderboardStatus.value = if (approve) "해제를 승인했어요." else "해제 요청을 거절했어요." }
+                .onFailure { _leaderboardStatus.value = "응답하지 못했어요. 이미 만료됐을 수 있어요." }
+        }
+    }
 
     fun sendFriendRequest(identifier: String) {
         val user = currentUser.value ?: return

@@ -98,8 +98,30 @@ fun FriendsLeaderboardScreen(
     onRejectRequest: (fromUid: String) -> Unit,
     onRemoveFriend: (friendUid: String) -> Unit,
     onClearStatus: () -> Unit,
+    unlockRequests: List<pony.tothemoon.core.safety.UnlockRequest> = emptyList(),
+    myUid: String = "",
+    onApproveUnlock: (requestId: String) -> Unit = {},
+    onDenyUnlock: (requestId: String) -> Unit = {},
+    onUnlockWatchChange: (watching: Boolean) -> Unit = {},
 ) {
     val palette = LocalDeepOffPalette.current
+
+    // The unlock-request listener runs only while this screen is visible (started/resumed), to save battery.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> onUnlockWatchChange(true)
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> onUnlockWatchChange(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onUnlockWatchChange(false)
+        }
+    }
 
     var showAddDialog by remember { mutableStateOf(false) }
     var selectedFriend by remember { mutableStateOf<FriendLeaderboardEntry?>(null) }
@@ -200,6 +222,19 @@ fun FriendsLeaderboardScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // 친구의 잠금 해제 요청 (승인하면 그 잠금 한 번만 풀려요)
+            if (unlockRequests.isNotEmpty()) {
+                item {
+                    FriendUnlockApprovalSection(
+                        requests = unlockRequests,
+                        myUid = myUid,
+                        nameOf = { uid -> entries.firstOrNull { it.uid == uid }?.nickname?.ifBlank { null } ?: "친구" },
+                        onApprove = onApproveUnlock,
+                        onDeny = onDenyUnlock,
+                    )
                 }
             }
 

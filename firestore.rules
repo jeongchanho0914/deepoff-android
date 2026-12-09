@@ -186,6 +186,60 @@ service cloud.firestore {
         validString(data.uid, 1, 128) && data.updatedAt is timestamp;
     }
 
+    // --- Friend-approved unlock: unlockRequests/{requestId} ---
+    function isFriendOf(requester, friend) {
+      return validString(friend, 1, 128) && friend != requester &&
+        exists(/databases/$(database)/documents/users/$(requester)/friends/$(friend));
+    }
+
+    // Up to five recipients, every one an actual friend of the requester.
+    function validUnlockRecipients(items, requester) {
+      return items is list && items.size() >= 1 && items.size() <= 5 &&
+        isFriendOf(requester, items[0]) &&
+        (items.size() < 2 || isFriendOf(requester, items[1])) &&
+        (items.size() < 3 || isFriendOf(requester, items[2])) &&
+        (items.size() < 4 || isFriendOf(requester, items[3])) &&
+        (items.size() < 5 || isFriendOf(requester, items[4]));
+    }
+
+    // No app names or usage details: only the keys below are accepted. expiresAt is the phone's estimate, so the
+    // rules cap it at createdAt + 10 minutes and the approval rule re-checks createdAt + 10 minutes itself.
+    function validUnlockRequest(data) {
+      return data.keys().hasAll(['requesterUid', 'lockSessionId', 'recipients', 'status', 'createdAt', 'expiresAt']) &&
+        data.keys().hasOnly(['requesterUid', 'lockSessionId', 'recipients', 'status', 'createdAt', 'expiresAt', 'reason']) &&
+        data.requesterUid == request.auth.uid &&
+        validString(data.lockSessionId, 1, 64) &&
+        validUnlockRecipients(data.recipients, data.requesterUid) &&
+        data.status == 'pending' &&
+        data.createdAt == request.time &&
+        data.expiresAt is timestamp &&
+        data.expiresAt > request.time + duration.value(5, 'm') &&
+        data.expiresAt <= request.time + duration.value(10, 'm') &&
+        (!('reason' in data) || validString(data.reason, 0, 60));
+    }
+
+    // Only a listed friend, once, before the deadline, and only pending -> approved/denied.
+    function unlockFriendDecision() {
+      return request.auth.uid in resource.data.recipients &&
+        resource.data.status == 'pending' &&
+        request.time < resource.data.expiresAt &&
+        request.time.toMillis() < resource.data.createdAt.toMillis() + 600000 &&
+        isFriendOf(resource.data.requesterUid, request.auth.uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt']) &&
+        request.resource.data.status in ['approved', 'denied'] &&
+        request.resource.data.approvedBy == request.auth.uid &&
+        request.resource.data.approvedAt == request.time;
+    }
+
+    // The requester may only mark their own pending request expired, after its deadline.
+    function unlockRequesterExpire() {
+      return request.auth.uid == resource.data.requesterUid &&
+        resource.data.status == 'pending' &&
+        request.time >= resource.data.expiresAt &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        request.resource.data.status == 'expired';
+    }
+
     match /users/{uid} {
       allow get: if isVerified() &&
         (request.auth.uid == uid ||
@@ -262,6 +316,14 @@ service cloud.firestore {
          !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) ||
          getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.username != loginId) &&
         resource.data.uid == request.auth.uid;
+    }
+
+    match /unlockRequests/{requestId} {
+      allow get, list: if isVerified() &&
+        (request.auth.uid == resource.data.requesterUid || request.auth.uid in resource.data.recipients);
+      allow create: if isVerified() && validUnlockRequest(request.resource.data);
+      allow update: if isVerified() && (unlockFriendDecision() || unlockRequesterExpire());
+      allow delete: if isVerified() && resource.data.requesterUid == request.auth.uid;
     }
 
     match /config/{docId} {

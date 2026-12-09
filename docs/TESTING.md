@@ -20,6 +20,10 @@ npx firebase-tools@latest emulators:exec --only firestore --project demo-deepoff
 
 에뮬레이터 테스트는 `docs/specs/security.feature`의 규칙 시나리오(JUnit은 `security-android.feature`)를 같은 제목의 테스트로 실행합니다. 규칙을 약하게 만든 복사본으로 돌리는 방법은 `firestore-tests/README.md`를 보세요.
 
+## 친구 승인 해제
+
+`docs/specs/friend-unlock.feature`의 시나리오는 `firestore-tests/test/friend-unlock.test.cjs`의 같은 제목 `it(...)`로, `docs/specs/friend-unlock-android.feature`의 시나리오는 `app/src/test/java/pony/tothemoon/core/safety/FriendUnlockPolicyTest.kt`의 같은 제목 JUnit 함수로 실행돼요. 규칙 테스트 파일이 여러 개라서 같은 에뮬레이터 데이터를 지우지 않도록 `firestore-tests`는 `node --test --test-concurrency=1`로 돌려요. 실제 기기에서 요청을 보내고 승인하는 흐름은 두 계정이 필요해서 단위 테스트로 대신할 수 없고, 체커의 에뮬레이터에서 확인해요.
+
 ## Android 단위 테스트
 
 프로필 동기화 payload, 친구 코드 형식, 사용자 이름 선점 정책, 인증 입력 검증은 JVM 단위 테스트로 확인합니다. Run the unit tests and Kotlin compilation from the repository root using the Gradle wrapper available in your environment and an `ANDROID_HOME` value for your Android SDK:
@@ -28,10 +32,6 @@ npx firebase-tools@latest emulators:exec --only firestore --project demo-deepoff
 <gradle-wrapper> -p . --no-daemon -q :app:testDebugUnitTest :app:compileDebugKotlin
 ```
 
-<<<<<<< HEAD
 For a stability node check, also run the mission verify-gates command against the feature spec. Device-only screen-off and incoming-call checks are performed by the mission verifier on its emulator. The mission supplies its shared wrapper and exact local SDK path to each worker.
 
 The short-form feature spec is `docs/specs/shorts-block.feature`. Its scenarios map to the JUnit tests in `app/src/test/java/pony/tothemoon/core/web/` (`UrlNormalizerTest`, `ShortFormUrlRulesTest`, `BrowserSurfacesTest`, `ShortFormScreenDetectorTest`). The property tests there use seeded `java.util.Random` loops of 500 inputs, so a failure is reproducible. Real YouTube, Instagram, TikTok, Naver and Facebook screens can only be checked on a device or emulator where those apps are installed.
-=======
-For a stability node check, also run the mission verify-gates command against the feature spec. Device-only screen-off and incoming-call checks are performed by the mission verifier on its emulator.
->>>>>>> origin/main

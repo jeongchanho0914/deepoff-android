@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
             val myUsername by viewModel.myUsername.collectAsState()
             val leaderboardEntries by viewModel.leaderboardEntries.collectAsState()
             val incomingFriendRequests by viewModel.incomingFriendRequests.collectAsState()
+            val incomingUnlockRequests by viewModel.incomingUnlockRequests.collectAsState()
             val leaderboardLoading by viewModel.leaderboardLoading.collectAsState()
             val leaderboardStatus by viewModel.leaderboardStatus.collectAsState()
             val shouldShowWhatsNew by viewModel.shouldShowWhatsNew.collectAsState()
@@ -327,6 +328,11 @@ class MainActivity : ComponentActivity() {
                                                             onRejectRequest = { viewModel.rejectFriendRequest(it) },
                                                             onRemoveFriend = { viewModel.removeFriend(it) },
                                                             onClearStatus = { viewModel.clearLeaderboardStatus() },
+                                                            unlockRequests = incomingUnlockRequests,
+                                                            myUid = currentUser?.uid.orEmpty(),
+                                                            onApproveUnlock = { viewModel.respondToUnlockRequest(it, approve = true) },
+                                                            onDenyUnlock = { viewModel.respondToUnlockRequest(it, approve = false) },
+                                                            onUnlockWatchChange = { viewModel.watchUnlockRequests(it) },
                                                         )
                                                         else -> ProtectionSettingsTab(state, viewModel)
                                                     }
@@ -391,6 +397,11 @@ class MainActivity : ComponentActivity() {
                                                             onRejectRequest = { viewModel.rejectFriendRequest(it) },
                                                             onRemoveFriend = { viewModel.removeFriend(it) },
                                                             onClearStatus = { viewModel.clearLeaderboardStatus() },
+                                                            unlockRequests = incomingUnlockRequests,
+                                                            myUid = currentUser?.uid.orEmpty(),
+                                                            onApproveUnlock = { viewModel.respondToUnlockRequest(it, approve = true) },
+                                                            onDenyUnlock = { viewModel.respondToUnlockRequest(it, approve = false) },
+                                                            onUnlockWatchChange = { viewModel.watchUnlockRequests(it) },
                                                         )
                                                         else -> ProtectionSettingsTab(state, viewModel)
                                                     }

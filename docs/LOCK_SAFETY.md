@@ -41,3 +41,7 @@ A reservation alarm carries its scheduled start time. If Doze delivers it late, 
 
 The phone-lock screen keeps the emergency call button and adds a wait-based emergency unlock. Pressing and holding for 1.2 seconds starts a 30-minute wait; holding again while waiting does not restart it; tapping the countdown cancels it. When the wait ends a tap on "지금 해제하기" ends the lock. The wait is saved with the lock and uses the same checkpoint math, so it survives a reboot and cannot be skipped by changing the clock. The session is saved in history with `endedEarly = true` (database version 7), so it is a broken session and does not count toward the streak. Calls, the dialer and alarms stay reachable the whole time.
 
+
+## 친구 승인 해제
+
+잠금 화면의 "친구에게 해제 요청"은 30분 비상 해제 대기의 대안 경로예요. 긴급 통화·알람·전화 허용은 그대로 두고, 승인되면 그 잠금 세션만 비상 해제와 같이 일찍 끝난 기록으로 끝나요. 자세한 내용은 [FRIEND_UNLOCK.md](FRIEND_UNLOCK.md)를 보세요.
