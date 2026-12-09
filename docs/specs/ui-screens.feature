@@ -95,6 +95,23 @@ Feature: 확정 시안대로 다시 만든 앱 화면 (홈 카드 스택, 잠금
     When 지금 21시의 보통 패턴을 만들어요
     Then 21·22·23시에 시간당 1시간씩 나뉘어요
 
+  # ---- c1: 예약 카드 (ScheduleTextTest) ----
+
+  Scenario: a reservation card names its days, length and start time
+    Given 평일 9시부터 11시, 또는 23시부터 다음 날 6시 예약이 있어요
+    When 카드 글자를 만들어요
+    Then "월–금", "2시간", "오전 9:00" / "7시간", "오후 11:00"이에요
+
+  Scenario: a reservation's percent is the share of this week's runs kept to the end
+    Given 이번 주 월요일은 끝까지 지켰고 화요일은 긴급 해제로 일찍 풀었어요
+    When 수요일 10시에 지킨 비율을 계산해요
+    Then 예정된 3번 중 1번이라 33%예요(손으로 건 잠금은 세지 않아요)
+
+  Scenario: the next scheduled start reads today, tomorrow or a date
+    Given 다음 예약 시작이 내일 오전 9시예요
+    When 예약 화면 머리의 칩을 만들어요
+    Then "내일 오전 9:00"이에요
+
   # ---- c2: 잠금 화면 · 긴급 해제 대기 (LockOverlayDisplayTest) ----
 
   Scenario: emergency off hides the hold button and shows the settings hint
