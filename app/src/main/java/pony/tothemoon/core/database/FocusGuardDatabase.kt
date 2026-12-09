@@ -39,6 +39,9 @@ interface LockUsageDao {
     @Insert
     suspend fun insert(entity: LockUsageEntity): Long
 
+    @Query("SELECT * FROM lock_usages WHERE endAt >= :sinceMillis ORDER BY startAt")
+    fun observeSince(sinceMillis: Long): Flow<List<LockUsageEntity>>
+
     @Query("SELECT COALESCE(SUM(endAt - startAt), 0) FROM lock_usages WHERE startAt >= :sinceMillis")
     fun observeTotalLockedMillisSince(sinceMillis: Long): Flow<Long>
 }

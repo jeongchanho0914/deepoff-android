@@ -442,9 +442,7 @@ fun DeepOffOnboardingScreen(
                                 step = 1
                             } else {
                                 waitingForPermissionReturn = true
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                                }
+                                pony.tothemoon.core.usage.UsageAccess.openSettings(context)
                             }
                         },
                         modifier = Modifier
