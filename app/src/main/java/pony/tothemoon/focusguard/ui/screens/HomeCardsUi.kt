@@ -566,7 +566,7 @@ private fun TwoBars(p: LockProjection) {
 fun homeCardHeight(card: pony.tothemoon.focusguard.ui.screens.model.HomeCard, shape: HomeCardShape, usageApps: Int): Dp = when (card) {
     pony.tothemoon.focusguard.ui.screens.model.HomeCard.LOCK -> when (shape) {
         HomeCardShape.BAR -> 420.dp
-        HomeCardShape.TIMELINE -> 470.dp
+        HomeCardShape.TIMELINE -> 520.dp
         HomeCardShape.TWO_BARS -> 420.dp
     }
     pony.tothemoon.focusguard.ui.screens.model.HomeCard.USE -> (268 + 40 * usageApps).dp
