@@ -19,6 +19,7 @@ class HoldGestureTest {
         // Done is final: holding on to 1.8 s and letting go changes nothing.
         assertEquals(Phase.DONE, g.release(1_000L + 1_800L))
         assertEquals(1f, g.progress(1_000L + 1_800L))
+        assertEquals(Phase.DONE, g.press(5_000L, 150f, 28f, w, h))
     }
 
     @Test
@@ -30,6 +31,8 @@ class HoldGestureTest {
         assertEquals(Phase.HOLDING, g.frame(2_999L))
         assertEquals(Phase.DONE, g.frame(3_000L))
         assertEquals(1f, g.progress(3_000L))
+        // A zero hold never divides by zero.
+        assertEquals(0f, HoldGesture(0L, slop).apply { press(1_000L, 150f, 28f, w, h) }.progress(1_000L))
     }
 
     @Test
@@ -52,6 +55,7 @@ class HoldGestureTest {
             assertEquals(Phase.CANCELED, g.release(2_600L))
             assertEquals(0f, g.progress(2_600L))
         }
+        assertEquals(Phase.CANCELED, HoldGesture(1_200L, slop).press(1_000L, w + slop + 1f, 28f, w, h))
     }
 
     @Test
@@ -73,5 +77,7 @@ class HoldGestureTest {
         assertEquals(Phase.DONE, pressed(1_200L).release(1_000L + 1_300L))
         assertEquals(Phase.DONE, pressed(1_200L).release(1_000L + 1_200L))
         assertEquals(Phase.CANCELED, pressed(1_200L).release(1_000L + 1_199L))
+        // With no frame the fill still stops at full.
+        assertEquals(1f, pressed(1_200L).progress(1_000L + 5_000L))
     }
 }

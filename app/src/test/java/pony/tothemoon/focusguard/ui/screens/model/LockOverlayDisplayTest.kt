@@ -89,5 +89,10 @@ class LockOverlayDisplayTest {
         // A finished wait says so, whatever the lock does.
         val ready = LockOverlayDisplay.waitScreen(EmergencyUnlockState.Ready, waitMinutes = 30, lockRemainingMs = 60_000L, lockEndClock = "오후 4:41")
         assertEquals("기다림이 끝났어요", ready.line)
+        assertEquals("0:00", ready.clock)
+        // No end clock (unknown): keep the wait copy rather than print a blank time.
+        val noClock = LockOverlayDisplay.waitScreen(waiting, waitMinutes = 30, lockRemainingMs = 60_000L, lockEndClock = null)
+        assertEquals("30분이 지나면 풀려요", noClock.line)
+        assertEquals("29:40", noClock.clock)
     }
 }
