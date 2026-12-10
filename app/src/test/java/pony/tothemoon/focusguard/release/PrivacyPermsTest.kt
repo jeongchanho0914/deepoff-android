@@ -99,4 +99,20 @@ class PrivacyPermsTest {
         }
         assertEquals(emptyList<String>(), hits)
     }
+
+    @Test
+    fun `친구에게 보이는 것과 연속 일수와 아이디를 빠뜨리지 않고 말한다`() {
+        // Friends see more than the focus time (name, character, lock status), so "only focus time" is wrong.
+        val understated = listOf("집중 시간만 보", "집중한 시간만 보")
+        val surfaces = listOf("site/index.html", "README.md", "app/src/main/java/pony/tothemoon/focusguard/ui/screens/FriendsScreens.kt")
+        val hits = surfaces.flatMap { p -> text(p).lines().filter { l -> understated.any(l::contains) }.map { "$p: ${it.trim().take(80)}" } }
+        assertEquals(emptyList<String>(), hits)
+        for (copy in listOf(OnboardingTerms.POINTS[1], PrivacyCopy.FRIENDS_CAPTION, text("README.md"), text("site/index.html"))) {
+            assertTrue("streak days are uploaded: $copy", copy.contains("연속 일수"))
+        }
+        assertTrue(PrivacyCopy.SIGN_IN_PHRASE, PrivacyCopy.SIGN_IN_PHRASE.contains("아이디"))
+        // The icon lookups for blocked sites leave the phone too, so the notes must not claim Firebase is everything.
+        val notes = text("docs/SECURITY-NOTES.md")
+        assertTrue(notes.contains("파비콘") && notes.contains("DuckDuckGo"))
+    }
 }

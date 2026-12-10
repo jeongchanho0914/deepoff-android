@@ -68,3 +68,7 @@ internal fun withMyLocalFocus(
         }
     },
 )
+
+/** Red stub: today's behaviour, which never looks at the end time. */
+internal fun isStillFocusing(flag: Boolean, startMs: Long, endsAtMs: Long, nowMs: Long): Boolean =
+    flag && (startMs == 0L || (nowMs - startMs) in 0L..(24L * 60L * 60L * 1000L))

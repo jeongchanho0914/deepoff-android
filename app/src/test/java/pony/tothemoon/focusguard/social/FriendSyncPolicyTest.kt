@@ -150,6 +150,19 @@ class FriendSyncPolicyTest {
     }
 
     @Test
+    fun `끝 시각이 지난 잠금은 친구에게 집중 중으로 보이지 않는다`() {
+        val hour = 3_600_000L
+        val start = 1_000_000_000L
+        assertTrue(isStillFocusing(true, start, endsAtMs = start + hour, nowMs = start + hour - 1))
+        assertFalse(isStillFocusing(true, start, endsAtMs = start + hour, nowMs = start + hour))
+        // No end time (an older app), or one left over from an earlier lock: the 24 hour window decides.
+        assertTrue(isStillFocusing(true, start, endsAtMs = 0L, nowMs = start + 2 * hour))
+        assertTrue(isStillFocusing(true, start, endsAtMs = start - hour, nowMs = start + 2 * hour))
+        assertFalse(isStillFocusing(true, start, endsAtMs = 0L, nowMs = start + 24 * hour + 1))
+        assertFalse(isStillFocusing(false, start, endsAtMs = start + hour, nowMs = start))
+    }
+
+    @Test
     fun `친구 화면의 내 줄은 올리지 않아도 이 기기의 집중 시간을 보여 준다`() {
         val server = listOf(
             entry("friend", today = 50),
