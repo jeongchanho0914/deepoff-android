@@ -12,7 +12,7 @@ class HoldGestureTest {
     private fun pressed(holdMs: Long, atMs: Long = 1_000L) = HoldGesture(holdMs, slop).apply { press(atMs, 150f, 28f, w, h) }
 
     @Test
-    fun `1점2초 버튼은 1점8초 동안 누르면 정확히 1점2초에 끝난다`() {
+    fun `1200ms 버튼은 1800ms 동안 누르면 정확히 1200ms에 끝난다`() {
         val g = pressed(1_200L)
         assertEquals(Phase.HOLDING, g.frame(1_000L + 1_199L))
         assertEquals(Phase.DONE, g.frame(1_000L + 1_200L))
