@@ -39,7 +39,7 @@ function focusFields() {
     isFocusingNow: true,
     focusStartEpochMs: 1_765_000_000_000,
     focusEndsAtEpochMs: 1_765_003_600_000,
-    dailyFocusMinutes: [10, 20, 30],
+    dailyFocusMinutes: [10, 20, 30, 40, 50, 60, 30], // the app sends seven days
     platform: 'android',
     updatedAt: serverTimestamp(),
   };
@@ -96,6 +96,8 @@ it('규칙은 예전 사용 시간 필드를 지우는 정리 쓰기를 받는�
     activityStatus: 'SNS',
     isFocusing: true,
   });
+  // The rules look at the merged document, so a write that leaves the old fields in place is refused.
+  await assertFails(syncBatch(aliceDb(), focusFields()).commit());
   const cleanup = {
     ...focusFields(),
     todayUsageMinutes: deleteField(),

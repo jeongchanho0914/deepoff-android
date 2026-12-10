@@ -14,23 +14,23 @@ class ProfilePayloadTest {
             friendCode = "ABCDEFGH",
             todayDate = "2026-12-09",
             todayFocusMinutes = 120,
-            todayUsageMinutes = 240,
             weekKey = "2026-W50",
             weekFocusMinutes = 600,
             streakDays = 4,
             isFocusingNow = false,
             focusStartEpochMs = 0L,
-            dailyUsageMinutes = listOf(220, 240),
             dailyFocusMinutes = listOf(100, 120),
-            activityStatus = ActivityStatus.IDLE,
             platform = "android",
             updatedAt = "test timestamp",
         )
 
         assertFalse(payload.containsKey("currentAppName"))
         assertFalse(payload.containsKey("topApps"))
-        assertTrue(payload.containsKey("activityStatus"))
-        assertTrue(payload.containsKey("dailyUsageMinutes"))
+        assertFalse(payload.containsKey("activityStatus"))
+        assertFalse(payload.containsKey("dailyUsageMinutes"))
+        assertFalse(payload.containsKey("todayUsageMinutes"))
+        // A profile write that has no lock end keeps whatever is stored.
+        assertFalse(payload.containsKey("focusEndsAtEpochMs"))
     }
 
     @Test
@@ -43,31 +43,28 @@ class ProfilePayloadTest {
             todayDate = "2026-12-09",
             weekKey = "2026-W50",
             todayFocusMinutes = 9_999,
-            todayUsageMinutes = -5,
             weekFocusMinutes = 99_999,
             streakDays = 100_000,
             isFocusingNow = false,
             focusStartEpochMs = 123L,
-            dailyUsageMinutes = List(10) { 5_000 },
-            dailyFocusMinutes = listOf(10, 20),
-            activityStatus = "NOT_A_CATEGORY",
+            focusEndsAtEpochMs = 456L,
+            dailyFocusMinutes = List(10) { 5_000 },
             updatedAt = "server timestamp",
             deleteMarker = deleteMarker,
         )
 
-        // The only values for app-name fields are delete markers, so old documents are cleaned up.
+        // The only values for app-name and usage fields are delete markers, so old documents are cleaned up.
         assertEquals(setOf("currentAppName", "topApps"), LEGACY_APP_NAME_FIELDS.toSet())
         LEGACY_APP_NAME_FIELDS.forEach { field -> assertSame(field, deleteMarker, payload[field]) }
         // Nothing else carries a delete marker or an app-like field.
-        assertEquals(LEGACY_APP_NAME_FIELDS.toSet(), payload.filterValues { it === deleteMarker }.keys)
-        // Only the category is sent, and numbers are clamped before upload.
-        assertEquals(ActivityStatus.IDLE, payload["activityStatus"])
+        assertEquals((LEGACY_APP_NAME_FIELDS + LEGACY_USAGE_FIELDS).toSet(), payload.filterValues { it === deleteMarker }.keys)
+        // Numbers are clamped before upload.
         assertEquals(1440, payload["todayFocusMinutes"])
-        assertEquals(0, payload["todayUsageMinutes"])
         assertEquals(10080, payload["weekFocusMinutes"])
         assertEquals(3650, payload["streakDays"])
         assertEquals(0L, payload["focusStartEpochMs"])
-        assertEquals(7, (payload["dailyUsageMinutes"] as List<*>).size)
+        assertEquals(0L, payload["focusEndsAtEpochMs"])
+        assertEquals(List(7) { 1440 }, payload["dailyFocusMinutes"])
     }
 
     private fun assertSame(field: String, expected: Any, actual: Any?) {

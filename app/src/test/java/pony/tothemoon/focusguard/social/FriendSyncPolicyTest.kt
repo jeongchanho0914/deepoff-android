@@ -22,14 +22,11 @@ class FriendSyncPolicyTest {
         todayDate = "2026-12-10",
         weekKey = "2026-W50",
         todayFocusMinutes = 90,
-        todayUsageMinutes = 300,
         weekFocusMinutes = 400,
         streakDays = 3,
         isFocusingNow = focusing,
         focusStartEpochMs = 1_000L,
-        dailyUsageMinutes = listOf(200, 300),
         dailyFocusMinutes = listOf(30, 90),
-        activityStatus = "SNS",
         updatedAt = "server timestamp",
         deleteMarker = deleteMarker,
         focusEndsAtEpochMs = 9_000L,
@@ -68,9 +65,11 @@ class FriendSyncPolicyTest {
 
     @Test
     fun `동기화 payload에는 휴대폰 사용 시간과 앱 종류가 없다`() {
-        val keys = payload(focusing = false).keys
-        for (field in listOf("todayUsageMinutes", "dailyUsageMinutes", "activityStatus")) {
-            assertFalse("$field must not be uploaded", field in keys)
+        val marker = Any()
+        // Delete markers are not uploads: they only remove what older apps left.
+        val uploaded = payload(focusing = false, deleteMarker = marker).filterValues { it !== marker }.keys
+        for (field in listOf("todayUsageMinutes", "dailyUsageMinutes", "activityStatus", "isFocusing")) {
+            assertFalse("$field must not be uploaded", field in uploaded)
         }
     }
 
@@ -94,13 +93,21 @@ class FriendSyncPolicyTest {
     }
 
     @Test
-    fun `예전 사용 시간 필드는 첫 동기화에서 한 번 지운다`() {
+    fun `예전 사용 시간 필드는 모든 프로필 쓰기에서 지운다`() {
         val marker = Any()
-        val first = legacyUsageDeletes(cleanupDone = false, deleteMarker = marker)
-        assertEquals(setOf("todayUsageMinutes", "dailyUsageMinutes", "activityStatus", "isFocusing"), first.keys)
-        first.values.forEach { assertSame(marker, it) }
-        assertEquals(emptyMap<String, Any>(), legacyUsageDeletes(cleanupDone = true, deleteMarker = marker))
-        assertEquals(first.keys, LEGACY_USAGE_FIELDS.toSet())
+        val usage = setOf("todayUsageMinutes", "dailyUsageMinutes", "activityStatus", "isFocusing")
+        assertEquals(usage, LEGACY_USAGE_FIELDS.toSet())
+        val written = withLegacyFieldDeletes(mapOf("uid" to "u"), marker)
+        usage.forEach { assertSame(marker, written[it]) }
+        assertEquals("u", written["uid"])
+        // A one-field edit (photo, character) carries them too.
+        val edit = profileEditPayload("characterId", "kkamangi", "ts", marker)
+        usage.forEach { assertSame(marker, edit[it]) }
+        assertEquals("kkamangi", edit["characterId"])
+        assertEquals("ts", edit["updatedAt"])
+        // The sync payload carries the same markers, so the next sync removes whatever an older app left behind.
+        val synced = payload(focusing = false, deleteMarker = marker)
+        usage.forEach { assertSame(marker, synced[it]) }
     }
 
     @Test
