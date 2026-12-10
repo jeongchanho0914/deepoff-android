@@ -69,6 +69,7 @@ it('규칙은 휴대폰 사용 시간 필드가 든 프로필 쓰기를 거부�
     todayUsageMinutes: 90,
     dailyUsageMinutes: [60, 90],
     activityStatus: 'SNS',
+    isFocusing: true,
   };
   for (const [field, value] of Object.entries(rejected)) {
     await assertFails(syncBatch(aliceDb(), { ...focusFields(), [field]: value }).commit());

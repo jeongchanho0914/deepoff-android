@@ -67,7 +67,7 @@
   # B. 규칙 에뮬레이터 (firestore-tests/test/privacy-perms-rules.test.cjs)
   시나리오: 규칙은 휴대폰 사용 시간 필드가 든 프로필 쓰기를 거부한다
     조건 인증된 본인이 있을 때
-    만일 todayUsageMinutes 또는 dailyUsageMinutes 또는 activityStatus를 넣어 프로필을 쓰면
+    만일 todayUsageMinutes, dailyUsageMinutes, activityStatus, isFocusing 중 하나라도 넣어 프로필을 쓰면
     그러면 모두 거부된다
 
   시나리오: 규칙은 집중 시간과 잠금 상태 필드만 있는 프로필 쓰기를 받는다
