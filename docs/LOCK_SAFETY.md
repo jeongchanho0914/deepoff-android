@@ -14,6 +14,10 @@ A friend alarm (`FriendAlarmRingActivity`) is treated like a call or the clock a
 
 Onboarding requests `READ_PHONE_STATE` when it has not already been granted. This permission supports call-state tracking; call and alarm UI exceptions do not depend on it.
 
+### Coming back after 긴급전화, 전화 and 알람
+
+The lock overlay steps aside for the emergency dialer, the phone shortcut, the alarm shortcut and any call or alarm screen, and comes back as soon as the home launcher or any package that is not allowed is in front (`LockStabilitySafety.shouldRestoreAfterTemporaryAllow`). A dialer on screen is not a call: the lock treats a call as in progress only when telephony (`READ_PHONE_STATE`) or the audio mode (`MODE_RINGTONE`, `MODE_IN_CALL`, call screening or redirect; needs no permission) says so (`shouldMarkPhoneCallActive`). Only when neither can be read does an explicit call screen count, so an incoming call is never covered. During a real call the launcher stays usable. A late content-change event from a dialer or clock that is already behind the launcher is ignored (`isSystemSurfaceEventInForeground`), so it cannot hide a lock that just came back. Before this, the EmergencyDialer marked the lock as "in a call", and HOME left the launcher usable until another app opened. Scenarios: [specs/wheel-dialer.feature](specs/wheel-dialer.feature); the real dialer, HOME and calls are checked on the emulator.
+
 ## Reservations and boot
 
 Reservation reminders post a notification on the existing reminder channel. Tapping it opens DeepOff; delivery does not start an activity or wake the screen. A failed reservation activation still disables a one-time reservation or schedules the next repeating occurrence.

@@ -37,8 +37,53 @@ object LockStabilitySafety {
 
     fun isCallStateActive(callState: Int?): Boolean = callState != null && callState != 0
 
-    fun shouldMarkPhoneCallActive(callState: Int?, explicitCallPackage: String?): Boolean =
-        isCallStateActive(callState) || !explicitCallPackage.isNullOrBlank()
+    /** AudioManager modes (no permission needed) that mean a phone call rings or is connected. */
+    private val CALL_AUDIO_MODES = setOf(
+        1, // MODE_RINGTONE
+        2, // MODE_IN_CALL
+        4, // MODE_CALL_SCREENING
+        5, // MODE_CALL_REDIRECT
+    )
+
+    fun isCallAudioMode(audioMode: Int?): Boolean = audioMode in CALL_AUDIO_MODES
+
+    /**
+     * A call is in progress only when telephony or the audio mode says so: a visible dialer is not a call
+     * (the system EmergencyDialer opens with none, and marking it as one kept the launcher usable after
+     * HOME). Only when neither source can be read does an explicit call screen count, so an incoming call
+     * is never covered when READ_PHONE_STATE is missing.
+     */
+    fun shouldMarkPhoneCallActive(callState: Int?, explicitCallPackage: String?, audioMode: Int? = null): Boolean =
+        isCallStateActive(callState) ||
+            isCallAudioMode(audioMode) ||
+            (callState == null && audioMode == null && !explicitCallPackage.isNullOrBlank())
+
+    /**
+     * While a dialer, the phone shortcut or an alarm app is temporarily allowed, the lock comes back as
+     * soon as the launcher or any package that is not allowed is in front. An active call is never covered,
+     * and an unknown foreground changes nothing.
+     */
+    fun shouldRestoreAfterTemporaryAllow(
+        foregroundPackage: String?,
+        isHomeLauncher: Boolean,
+        isForegroundAllowed: Boolean,
+        callInProgress: Boolean,
+    ): Boolean = when {
+        callInProgress || foregroundPackage == null -> false
+        isHomeLauncher -> true
+        else -> !isForegroundAllowed
+    }
+
+    /**
+     * A call-UI or alarm event is the foreground only when its window just came up or is the active window.
+     * A late content change from a dialer already sent behind the launcher must not count, or it would
+     * re-hide a lock that just came back.
+     */
+    fun isSystemSurfaceEventInForeground(
+        isWindowStateChange: Boolean,
+        eventPackage: String,
+        activeRootPackage: String?,
+    ): Boolean = isWindowStateChange || activeRootPackage == null || activeRootPackage == eventPackage
 
     fun shouldRequestTemporaryOverlayAllow(
         isOverlayCurrentlyVisible: Boolean,
