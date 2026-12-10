@@ -134,17 +134,20 @@ fun WheelColumn(
     val goal = remember(count, loop) { WheelGoal(count, loop, value) }
     var focused by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
+    // Counts drags, so a press can tell whether a drag took it over (a fast fling can end before it returns).
+    var drags by remember { mutableIntStateOf(0) }
 
     fun indexAt(p: Float): Int = WheelMath.wrap(WheelMath.clampIndex(p.roundToInt(), count, loop), count)
 
-    suspend fun settleTo(target: Int, durationMs: Int) {
+    // Aims inside the input event (so an Enter right after ↑ already sees it); only the motion is launched.
+    fun settleTo(target: Int, durationMs: Int) {
         val t = goal.aim(target)
         latestAim(WheelMath.wrap(t, count))
-        position.animateTo(t.toFloat(), motion.tween(durationMs, EaseOutCubic))
+        scope.launch { position.animateTo(t.toFloat(), motion.tween(durationMs, EaseOutCubic)) }
     }
 
     fun moveBy(steps: Int, durationMs: Int = 170) {
-        scope.launch { settleTo(goal.target + steps, durationMs) }
+        settleTo(goal.target + steps, durationMs)
     }
 
     fun moveTo(target: Int, seenAims: Int = goal.aims) {
@@ -153,7 +156,7 @@ fun WheelColumn(
     }
 
     // Every new item under the centre: report it live (never as the value), pulse the number and tick.
-    LaunchedEffect(count, loop) {
+    LaunchedEffect(count, loop, reduceMotion) {
         var last = indexAt(position.value)
         snapshotFlow { indexAt(position.value) }.collect { v ->
             if (v == last) return@collect
@@ -228,14 +231,13 @@ fun WheelColumn(
                     // Touching a moving wheel catches it; a tap settles it, and so does a press that ends
                     // without one (the finger slid off the column), unless a drag took over.
                     onPress = {
+                        val dragsBefore = drags
                         position.stop()
-                        if (!tryAwaitRelease() && !dragging) {
-                            scope.launch { settleTo(position.value.roundToInt(), 160) }
-                        }
+                        if (!tryAwaitRelease() && drags == dragsBefore) settleTo(position.value.roundToInt(), 160)
                     },
                     onTap = { offset ->
                         val k = WheelMath.tapSteps(offset.y - size.height / 2f, radiusPx)
-                        scope.launch { settleTo(position.value.roundToInt() + k, if (k != 0) 240 else 160) }
+                        settleTo(position.value.roundToInt() + k, if (k != 0) 240 else 160)
                     },
                 )
             }
@@ -247,11 +249,12 @@ fun WheelColumn(
                     val itemsPerMs = -velocityPxPerSec / pitchPx / 1000f
                     val from = position.value
                     val target = WheelMath.snapTarget(from, itemsPerMs, count, loop, reduceMotion)
-                    scope.launch { settleTo(target, WheelMath.settleDurationMs(from, target)) }
+                    settleTo(target, WheelMath.settleDurationMs(from, target))
                 }
                 detectVerticalDragGestures(
                     onDragStart = {
                         dragging = true
+                        drags++
                         tracker.resetTracking()
                         raw = position.value
                         scope.launch { position.stop() }
