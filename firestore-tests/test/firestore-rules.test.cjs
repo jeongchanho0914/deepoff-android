@@ -53,7 +53,6 @@ function profile(uid, friendCode = 'ABCDEFGH', username) {
     friendCode,
     todayDate: '2026-12-09',
     todayFocusMinutes: 30,
-    todayUsageMinutes: 90,
     weekKey: '2026-W50',
     weekFocusMinutes: 180,
     streakDays: 2,
@@ -130,13 +129,13 @@ it('친구가 아닌 사용자는 다른 사람의 프로필을 읽을 수 없�
   await assertFails(getDoc(doc(userDb('bob'), 'users/alice')));
 });
 
-it('친구는 사용 기록이 포함된 프로필을 읽을 수 있다', async () => {
+it('친구는 집중 기록이 담긴 프로필을 읽을 수 있다', async () => {
   await seed([
     ['users/alice', profile('alice')],
     ['users/alice/friends/bob', { friendUid: 'bob', addedAt: Timestamp.now() }],
   ]);
   const snapshot = await assertSucceeds(getDoc(doc(userDb('bob'), 'users/alice')));
-  assert.equal(snapshot.data().todayUsageMinutes, 90);
+  assert.equal(snapshot.data().todayFocusMinutes, 30);
 });
 
 it('사용자는 자기 프로필을 읽을 수 있다', async () => {

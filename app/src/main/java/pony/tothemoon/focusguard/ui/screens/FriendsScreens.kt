@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pony.tothemoon.core.friendalarm.ProfileCharacter
+import pony.tothemoon.focusguard.ui.screens.model.PrivacyCopy
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 import pony.tothemoon.focusguard.ui.components.ListDivider
@@ -124,7 +125,7 @@ fun FriendsScreen(
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Shield, null, tint = c.text3, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
-            Text("친구에게는 집중 시간만 보여요", style = DeepOff.type.caption.copy(fontSize = 13.sp), color = c.text3)
+            Text(PrivacyCopy.FRIENDS_SEE, style = DeepOff.type.caption.copy(fontSize = 13.sp), color = c.text3)
         }
         if (status != null) Caption(status, center = true, modifier = Modifier.padding(top = 6.dp))
         val news = requests.map {
@@ -253,7 +254,7 @@ private fun AddFriendSheet(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     SmallSheet("친구 추가", onDismiss) {
         GlassTextField(text, { text = it.trim() }, "아이디나 친구 코드")
-        Caption("친구가 수락하면 서로 오늘 집중한 시간만 보여요.", modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+        Caption("친구가 수락하면 서로 닉네임·캐릭터·집중 시간·잠금 상태·연속 일수가 보여요.", modifier = Modifier.padding(top = 10.dp, start = 4.dp))
         PrimaryButton("친구 신청", { onAdd(text) }, Modifier.fillMaxWidth().padding(top = 14.dp), enabled = text.length >= 2)
     }
 }
@@ -340,6 +341,6 @@ fun ProfileScreen(
         ListGroup {
             ListRow(title = "알람", sub = "받은 알람과 보낸 알람", icon = { IconTile(Icons.Rounded.NotificationsNone) }, trailing = RowTrailing.Chevron, onClick = onAlarms)
         }
-        Caption("친구에게는 캐릭터, 닉네임, 오늘 집중한 시간만 보여요. 앱 이름과 사용 시간은 보이지 않아요.", center = true, modifier = Modifier.padding(top = 14.dp))
+        Caption(PrivacyCopy.FRIENDS_CAPTION, center = true, modifier = Modifier.padding(top = 14.dp))
     }
 }

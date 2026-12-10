@@ -6,6 +6,7 @@ import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -54,12 +55,14 @@ import pony.tothemoon.feature.setting.AdminReceiver
 import pony.tothemoon.feature.timer.service.LockAccessibilityService
 import pony.tothemoon.feature.timer.service.LockController
 import pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
+import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.focusguard.auth.AuthRepository
 import pony.tothemoon.focusguard.auth.AuthUser
 import pony.tothemoon.focusguard.auth.EmailNotVerifiedException
 import pony.tothemoon.focusguard.data.RemoteControlRepository
 import pony.tothemoon.focusguard.data.RemoteControlState
-import pony.tothemoon.focusguard.social.ActivityStatus
+import pony.tothemoon.focusguard.social.lockEndsAtMs
+import pony.tothemoon.focusguard.social.withMyLocalFocus
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 import pony.tothemoon.focusguard.social.LeaderboardRepository
@@ -414,61 +417,38 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    private fun weekFocusMinutes(state: MainUiState): Int =
+        (state.totalLockedMillis7Days / 60_000L).toInt().coerceAtLeast(state.todayFocusMinutes)
+
     private suspend fun syncFocusStatsInternal(user: AuthUser) {
         val snapshot = uiState.value
-        val active = snapshot.activeTimer
+        // The lock status comes from the timer store itself: uiState lags behind it right after a lock starts.
+        val active = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
         val todayMins = snapshot.todayFocusMinutes
-        val weekMins = (snapshot.totalLockedMillis7Days / 60_000L).toInt().coerceAtLeast(todayMins)
+        val weekMins = weekFocusMinutes(snapshot)
         val dailyFocus7d = if (snapshot.dailyFocusMinutes7Days.size == 7) {
             snapshot.dailyFocusMinutes7Days.map { it.second.coerceIn(0, 1440) }
         } else {
             List(7) { if (it == 6) todayMins.coerceIn(0, 1440) else 0 }
         }
         withContext(Dispatchers.IO) {
-            val fgPkg = if (active != null) null else resolveCurrentForegroundPackage()
-            val activityStatus = ActivityStatus.categorizePackage(
-                pkg = fgPkg,
-                isFocusing = active != null,
-            )
-
-            val dailyUsage7d = if (snapshot.dailyScreenTime7Days.size == 7) {
-                snapshot.dailyScreenTime7Days.map { it.second.coerceIn(0, 1440) }
-            } else {
-                computeDailyUsage7DaysFallback()
-            }
-            val todayUsageMins = if (snapshot.dailyScreenTime7Days.size == 7) {
-                snapshot.todayScreenTimeMinutes
-            } else {
-                dailyUsage7d.lastOrNull() ?: snapshot.todayScreenTimeMinutes
-            }
-
-            leaderboardRepository.syncMyStats(
+            leaderboardRepository.syncFocusStats(
                 uid = user.uid,
                 nickname = user.displayName,
                 todayFocusMinutes = todayMins,
-                todayUsageMinutes = todayUsageMins,
                 weekFocusMinutes = weekMins,
                 streakDays = snapshot.streakDays,
                 isFocusingNow = active != null,
                 focusStartEpochMs = active?.startWallTimeMs ?: 0L,
-                dailyUsageMinutes = dailyUsage7d,
+                focusEndsAtEpochMs = lockEndsAtMs(
+                    active,
+                    System.currentTimeMillis(),
+                    SystemClock.elapsedRealtime(),
+                    BootSession.currentBootCount,
+                ),
                 dailyFocusMinutes = dailyFocus7d,
-                activityStatus = activityStatus,
             )
         }
-    }
-
-    private fun resolveCurrentForegroundPackage(): String? {
-        val fgPkg = AppUsageCalculator.queryForegroundPackage(context)
-            ?: AppUsageCalculator.queryForegroundPackage(context, lookbackMs = 60_000L)
-            ?: return null
-        if (fgPkg == context.packageName || fgPkg == "com.android.systemui") return null
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val defaultHomePkg = runCatching {
-            context.packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName
-        }.getOrNull()
-        if (fgPkg == defaultHomePkg || fgPkg.contains("launcher", ignoreCase = true)) return null
-        return fgPkg
     }
 
     private fun resolveAppLabel(packageName: String): String {
@@ -482,29 +462,6 @@ class MainViewModel @Inject constructor(
             val ai = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(ai).toString().trim().take(60)
         }.getOrDefault("")
-    }
-
-    private fun computeDailyUsage7DaysFallback(): List<Int> {
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
-        val now = System.currentTimeMillis()
-        val launcherPkgs = installedAppsFlow.value.map { it.packageName }.toSet()
-        return (6 downTo 0).map { offset ->
-            val d = today.minusDays(offset.toLong())
-            val dayStart = d.atStartOfDay(zone).toInstant().toEpochMilli()
-            val dayEnd = if (offset == 0) now else d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val raw = if (offset == 0) {
-                AppUsageCalculator.getTodayUsageMsMap(context, now)
-            } else {
-                AppUsageCalculator.getUsageMapForRange(context, dayStart, dayEnd)
-            }
-            val filtered = if (launcherPkgs.isNotEmpty()) {
-                raw.filterKeys { it in launcherPkgs || it == context.packageName }
-            } else {
-                raw
-            }
-            (filtered.values.sum() / 60_000L).toInt().coerceIn(0, 1440)
-        }
     }
 
     private val _authInfoMessage = MutableStateFlow<String?>(null)
@@ -891,7 +848,14 @@ class MainViewModel @Inject constructor(
                 f to r
             }
             friendsRes.onSuccess { entries ->
-                _leaderboardEntries.value = entries
+                val local = uiState.value
+                _leaderboardEntries.value = withMyLocalFocus(
+                    entries,
+                    todayMinutes = local.todayFocusMinutes,
+                    weekMinutes = weekFocusMinutes(local),
+                    streakDays = local.streakDays,
+                    isFocusing = local.activeTimer != null,
+                )
             }.onFailure { err ->
                 _leaderboardStatus.value = err.message ?: "친구 목록을 불러오지 못했습니다."
             }

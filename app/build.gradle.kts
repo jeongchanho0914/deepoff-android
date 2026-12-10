@@ -107,8 +107,5 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
-    // QR Code 생성 및 스캔 (친구 추가 QR)
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-
     testImplementation(libs.junit)
 }
