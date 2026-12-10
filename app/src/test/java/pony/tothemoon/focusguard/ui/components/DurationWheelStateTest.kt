@@ -172,6 +172,10 @@ class DurationWheelStateTest {
         assertEquals(15, minutes.stepsTo(state.minutes)) // 45 → 00 forward through 59
         hours.aim(hours.target + 24)
         minutes.aim(minutes.target + 15)
+        // The settle reports the number on screen: 00, not item 60 of the loop.
+        assertEquals(60, minutes.target)
+        assertEquals(0, minutes.value)
+        assertEquals(24, hours.value)
         // The wheels pass 1, 2 and 46, 47: the state they follow is still 24:00, so nothing turns them back.
         assertEquals(24 * 60, state.totalMinutes)
         assertEquals(0, hours.stepsTo(state.hours))
