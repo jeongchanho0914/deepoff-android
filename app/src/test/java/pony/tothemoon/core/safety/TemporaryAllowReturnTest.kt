@@ -94,6 +94,8 @@ class TemporaryAllowReturnTest {
         // No default dialer: the system chooser resolves as "android", never a grace target.
         assertEquals("com.samsung.android.dialer", LockStabilitySafety.dialerLaunchPackage("android", "com.samsung.android.dialer"))
         assertNull(LockStabilitySafety.dialerLaunchPackage("android", null))
+        // Android 14+ chooser.
+        assertEquals("com.samsung.android.dialer", LockStabilitySafety.dialerLaunchPackage("com.android.intentresolver", "com.samsung.android.dialer"))
         assertNull(LockStabilitySafety.dialerLaunchPackage(null, null))
     }
 
