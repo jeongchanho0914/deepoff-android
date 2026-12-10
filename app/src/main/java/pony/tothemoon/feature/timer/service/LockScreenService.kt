@@ -139,6 +139,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     private val displayManager by lazy { getSystemService(Context.DISPLAY_SERVICE) as DisplayManager }
     private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager }
     private val telephonyManager by lazy { getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -248,17 +249,35 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun clearStaleCallFlagIfIdle() {
-        if (!isPhoneCallActive) return
-        val callIdle = runCatching {
-            telephonyManager?.callState == TelephonyManager.CALL_STATE_IDLE
-        }.getOrDefault(false)
-        val fgPkg = LockAccessibilityService.currentForegroundPackage
-        if (callIdle && fgPkg != null && !LockSafetyDecisions.isCallUiPackage(fgPkg, currentSystemPackages())) {
+        if (isPhoneCallActive) syncCallFlag(LockAccessibilityService.currentForegroundPackage)
+    }
+
+    private fun hasPhoneStatePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Keeps [isPhoneCallActive] true to the phone: set during a call, cleared once no call and no call screen is in front. */
+    private fun syncCallFlag(foregroundPkg: String?, callInProgress: Boolean = currentCallInProgress()) {
+        if (callInProgress) {
+            isPhoneCallActive = true
+        } else if (foregroundPkg != null && !LockSafetyDecisions.isCallUiPackage(foregroundPkg, currentSystemPackages())) {
             isPhoneCallActive = false
         }
     }
+
+    /**
+     * Telephony (needs READ_PHONE_STATE) or the audio mode (needs nothing) says a call rings or is connected.
+     * A dialer on screen is not a call: the EmergencyDialer opens with none.
+     */
+    @Suppress("DEPRECATION")
+    private fun currentCallInProgress(explicitCallPackage: String? = null): Boolean =
+        LockStabilitySafety.shouldMarkPhoneCallActive(
+            // Checked first: without READ_PHONE_STATE getCallState throws on every 200 ms tick.
+            callState = if (hasPhoneStatePermission()) runCatching { telephonyManager?.callState }.getOrNull() else null,
+            explicitCallPackage = explicitCallPackage,
+            audioMode = runCatching { audioManager?.mode }.getOrNull(),
+        )
 
     private fun displayGeometry(display: Display): DisplayGeometry? = runCatching {
         val size = Point()
@@ -316,13 +335,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         startForegroundNotification()
 
         if (intent?.action == ACTION_ALLOW_CALL_OVERLAY) {
-            @Suppress("DEPRECATION")
-            val callState = runCatching { telephonyManager?.callState }.getOrNull()
-            // READ_PHONE_STATE가 없어 callState가 null이면 그것만으로 통화 중이라고 보지 않는다.
-            isPhoneCallActive = LockStabilitySafety.shouldMarkPhoneCallActive(
-                callState,
-                intent.getStringExtra(EXTRA_SYSTEM_PACKAGE),
-            )
+            // 다이얼러가 떠 있는 것만으로는 통화 중이 아니다(긴급 다이얼러는 통화 없이 열린다).
+            isPhoneCallActive = currentCallInProgress(intent.getStringExtra(EXTRA_SYSTEM_PACKAGE))
             allowCallOverlayTemporarily(intent.getStringExtra(EXTRA_SYSTEM_PACKAGE))
             return START_STICKY
         }
@@ -622,26 +636,20 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                     delay(100L)
                     continue
                 }
-                if (!isCall && AllowedAppSessionTracker.isTransitionFrameAllowed(topPkg)) {
+                // Within a launch grace (an allowed app, 전화, 긴급전화) the launcher frame on the way is no HOME.
+                if (AllowedAppSessionTracker.isTransitionFrameAllowed(topPkg)) {
                     delay(100L)
                     continue
                 }
-                if (isCall || isPhoneCallActive) {
-                    @Suppress("DEPRECATION")
-                    val callStateNotIdle = runCatching {
-                        telephonyManager?.callState
-                    }.getOrNull()?.let { it != TelephonyManager.CALL_STATE_IDLE } ?: false
-                    if (LockSafetyDecisions.isCallUiPackage(topPkg, currentSystemPackages()) || callStateNotIdle) {
-                        delay(200L)
-                        continue
-                    }
-                    isPhoneCallActive = false
-                }
+                val systemPackages = currentSystemPackages()
+                val callInProgress = currentCallInProgress()
+                // A call that starts inside an allowed dialer is marked here (the accessibility service no
+                // longer re-asks on every dialer event).
+                syncCallFlag(topPkg, callInProgress)
                 val geminiAllowed = "com.google.android.apps.bard" in currentAllowedApps &&
                     topPkg == "com.google.android.googlequicksearchbox"
                 val isHelperInSession = AllowedAppSessionTracker.state != AllowedAppSessionTracker.State.LOCKED &&
                     AllowedAppSessionTracker.isSystemHelperPackage(this@LockScreenService, topPkg)
-                val systemPackages = currentSystemPackages()
                 val isStillAllowed = topPkg in currentAllowedApps ||
                     topPkg in currentTemporaryAllowedPackages ||
                     AllowedAppSessionTracker.isCurrentlyAllowedPackage(topPkg) ||
@@ -650,7 +658,13 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                     LockSafetyDecisions.isInputMethodPackage(topPkg, systemPackages) ||
                     isHelperInSession ||
                     geminiAllowed
-                if (!isStillAllowed) {
+                if (LockStabilitySafety.shouldRestoreAfterTemporaryAllow(
+                        foregroundPackage = topPkg,
+                        isHomeLauncher = LockSafetyDecisions.isHomeLauncherPackage(topPkg, systemPackages),
+                        isForegroundAllowed = isStillAllowed,
+                        callInProgress = callInProgress,
+                    )
+                ) {
                     isPhoneCallActive = false
                     currentTemporaryAllowedPackages = emptySet()
                     tempAllowGraceUntilMs = 0L
@@ -747,6 +761,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         // 긴급 통화 화면이 실제로 열렸을 때만 오버레이를 숨긴다. 실행이 실패하면 잠금을 그대로 둔다.
         val started = runCatching { startActivity(targetIntent) }.isSuccess
         if (LockStabilitySafety.shouldHideOverlayAfterEmergencyDialerLaunch(started)) {
+            publishDialerLaunch(targetIntent)
             hideOverlayForTemporaryPackage(dialerPackages, isCall = true)
         }
     }
@@ -765,8 +780,22 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         }
         val started = runCatching { startActivity(intent) }.isSuccess
         if (LockStabilitySafety.shouldHideOverlayAfterEmergencyDialerLaunch(started)) {
+            publishDialerLaunch(intent)
             hideOverlayForTemporaryPackage(packages, isCall = true)
         }
+    }
+
+    /**
+     * Like an allowed app's launch: the dialer is in front now, and the launcher frame on the way there is a
+     * transition, not HOME (a dialer is no call any more, so nothing else keeps that frame from restoring).
+     */
+    private fun publishDialerLaunch(intent: Intent) {
+        val dialerPackage = LockStabilitySafety.dialerLaunchPackage(
+            resolvedPackage = intent.resolveActivity(packageManager)?.packageName,
+            defaultDialerPackage = getSystemService(TelecomManager::class.java)?.defaultDialerPackage,
+        ) ?: return
+        AllowedAppSessionTracker.startLaunchGrace(dialerPackage)
+        LockAccessibilityService.currentForegroundPackage = dialerPackage
     }
 
     /** 알람: the clock app's alarm list, always reachable while locked. */
@@ -1284,7 +1313,6 @@ private fun DeepOffLockFace(
         }
     }
     val now = LocalTime.now()
-    val end = now.plusSeconds(remainingMs / 1000L)
     val usage = face.usage
     val today = (usage.totalMs / 60_000L).toInt()
     pony.tothemoon.focusguard.ui.screens.LockOverlayScreen(
@@ -1292,7 +1320,7 @@ private fun DeepOffLockFace(
             characterVariant = face.characterVariant,
             remainingMs = remainingMs,
             totalMs = timer.durationMs,
-            endClock = pony.tothemoon.focusguard.ui.screens.model.KoreanText.clock(end),
+            endClock = pony.tothemoon.focusguard.ui.screens.model.KoreanText.endAfter(now, remainingMs / 1000L),
             line = line,
             control = pony.tothemoon.focusguard.ui.screens.model.LockOverlayDisplay.control(face.emergency),
             waitMinutes = face.emergency.waitMinutes,

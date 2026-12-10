@@ -11,6 +11,17 @@ object KoreanText {
         return (if (h < 12) "오전 " else "오후 ") + h12 + ":" + time.minute.toString().padStart(2, '0')
     }
 
+    /** The end of a [minutes]-long span starting at [now]: "오후 9:40", or "내일 오후 1:58" past midnight. */
+    fun endAt(now: LocalTime, minutes: Int): String = endAfter(now, minutes * 60L)
+
+    /** The end of a running lock with [seconds] left at [now] (lock screen, home card), "내일" past midnight. */
+    fun endAfter(now: LocalTime, seconds: Long): String {
+        val crossesMidnight = now.toSecondOfDay() + seconds >= SECONDS_PER_DAY
+        return (if (crossesMidnight) "내일 " else "") + clock(now.plusSeconds(seconds))
+    }
+
+    private const val SECONDS_PER_DAY = 24 * 60 * 60
+
     /** True when the last syllable of [word] has a final consonant (받침); non-Hangul counts as none. */
     fun hasFinalConsonant(word: String): Boolean {
         val last = word.trimEnd().lastOrNull() ?: return false

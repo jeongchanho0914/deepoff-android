@@ -102,6 +102,17 @@ object AllowedAppSessionTracker {
         }
     }
 
+    /**
+     * 전화·긴급전화: only the launch grace, so the launcher frame between the lock and the dialer does not
+     * bring the lock back. No allowed-app session, so the dialer cannot hand over to a further app.
+     */
+    fun startLaunchGrace(pkg: String, graceMs: Long = LAUNCH_GRACE_MS, nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            launchingTargetPkg = pkg
+            launchGraceUntilMs = nowMs + graceMs
+        }
+    }
+
     fun isWithinLaunchGrace(nowMs: Long = System.currentTimeMillis()): Boolean =
         nowMs < launchGraceUntilMs
 

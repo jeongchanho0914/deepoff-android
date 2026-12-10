@@ -407,7 +407,7 @@ fun LockCardContent(
     onLockNow: () -> Unit,
 ) {
     val c = DeepOff.colors
-    val end = KoreanText.clock(now.plusMinutes(minutes.toLong()))
+    val end = KoreanText.endAt(now, minutes)
     Column(CardPad) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LockChips.chips(minutes, custom).forEach { chip ->

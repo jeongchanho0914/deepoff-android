@@ -62,12 +62,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pony.tothemoon.core.safety.EmergencyUnlockSettings
-import pony.tothemoon.focusguard.ui.components.KeypadSheet
 import pony.tothemoon.focusguard.ui.components.ListDivider
 import pony.tothemoon.focusguard.ui.components.ListGroup
 import pony.tothemoon.focusguard.ui.components.ListRow
 import pony.tothemoon.focusguard.ui.components.RowTrailing
 import pony.tothemoon.focusguard.ui.components.SegmentedControl
+import pony.tothemoon.focusguard.ui.components.WheelSheet
 import pony.tothemoon.focusguard.ui.components.character.Character
 import pony.tothemoon.focusguard.ui.components.formatDuration
 import pony.tothemoon.focusguard.ui.theme.DeepOff
@@ -121,7 +121,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
 ) {
     val c = DeepOff.colors
-    var waitKeypad by remember { mutableStateOf(false) }
+    var waitWheel by remember { mutableStateOf(false) }
     ScreenColumn {
         ScreenTitle("설정") { InfoChip(if (hasUpdate) "v$versionName · 업데이트 있어요" else "v$versionName · 최신", large = true) }
         // Big profile card.
@@ -160,7 +160,7 @@ fun SettingsScreen(
                             SegmentedControl(
                                 listOf("10분", "30분", "60분", if (idx == 3) formatDuration(emergency.waitMinutes) else "직접"),
                                 idx,
-                                { if (it < 3) onEmergencyWait(presets[it]) else waitKeypad = true },
+                                { if (it < 3) onEmergencyWait(presets[it]) else waitWheel = true },
                             )
                         }
                     }
@@ -251,10 +251,10 @@ fun SettingsScreen(
             ListRow(title = "로그아웃", icon = { IconTile(Icons.AutoMirrored.Rounded.Logout) }, trailing = RowTrailing.Chevron, onClick = onSignOut)
         }
     }
-    if (waitKeypad) {
-        KeypadSheet(
-            initialMinutes = emergency.waitMinutes, onDismiss = { waitKeypad = false },
-            onConfirm = { onEmergencyWait(it); waitKeypad = false }, title = "기다리는 시간",
+    if (waitWheel) {
+        WheelSheet(
+            initialMinutes = emergency.waitMinutes, onDismiss = { waitWheel = false },
+            onConfirm = { onEmergencyWait(it); waitWheel = false }, title = "기다리는 시간",
             minMinutes = 5, maxMinutes = 180, chips = listOf(5, 15, 45, 90),
             note = { "길게 눌러 풀면 ${formatDuration(it)} 기다려요" },
         )

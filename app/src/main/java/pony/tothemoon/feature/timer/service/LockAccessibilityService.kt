@@ -391,6 +391,11 @@ class LockAccessibilityService : AccessibilityService() {
         val isCallUi = LockSafetyDecisions.isCallUiPackage(pkg, systemPackages)
         val isAlarmApp = LockSafetyDecisions.isAlarmPackage(pkg, systemPackages)
         if (isCallUi || isAlarmApp) {
+            // A late content change from a dialer or clock already behind the launcher is not the foreground:
+            // counting it would re-hide a lock that just came back (긴급전화 → HOME).
+            val isStateChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            val activeRootPkg = if (isStateChange) null else runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            if (!LockStabilitySafety.isSystemSurfaceEventInForeground(isStateChange, pkg, activeRootPkg)) return
             lastForegroundAppPkg = pkg
             currentForegroundPackage = pkg
             lastForegroundCls = event.className?.toString().orEmpty()
@@ -401,7 +406,7 @@ class LockAccessibilityService : AccessibilityService() {
                     isOverlayCurrentlyVisible = LockScreenService.isOverlayCurrentlyVisible,
                     currentAllowedPackages = LockScreenService.currentTemporaryAllowedPackages,
                     targetPackage = pkg,
-                ) || (isCallUi && !LockScreenService.isPhoneCallActive)
+                )
                 if (shouldRequestOverlayAllow) {
                     if (isCallUi) {
                         LockScreenService.requestAllowCallOverlay(this, pkg)

@@ -46,10 +46,10 @@ Not done: the glass does not blur the screen content behind it. Compose 1.7 has 
 | `Character(variant, stage, live, sleeping, praise, glance)` | 10 variants (`CharacterCatalog`), eyes only. `live = false` draws a still avatar. The eyes follow device tilt (`rememberDeviceTilt`): the game rotation vector, or the accelerometer as a fallback, at `SENSOR_DELAY_UI`. The sensor is registered only while the character is composed, the screen is on and the lifecycle is RESUMED. For 2.5 s after a touch on the character the eyes follow the finger instead. Each character registers its own listener, so screens should show one live character at a time. Stages 0–4 (`MoodStages`, `EmotionVisuals`; which stage applies comes from `core/usage/EmotionEngine`, pass `EmotionState.stage.level`) bring warming colour, narrower slanted eyes, tremble, steam, vein, flames, heat haze, glow and squash-stretch, all clipped to the composable's bounds. `Modifier.angerShake(stage)` shakes the card on each 폭발 bang. Reduce motion gives a still pose. |
 | `CardStack(items, state, cardHeight)` | The front-facing 3D stack. A drag tilts the front card by at most 8°. A tap, a long drag or a fling swaps it; a cancelled gesture springs back. `CardStackState.bringToFront` is the path for the tab row and for TalkBack, which also gets a "다음 카드" action. |
 | `ToastStack(items, onDismiss)` | Three toasts show collapsed with a 14 dp peek; a tap opens the list. Everything moves on one spring (380/34). Dismissing slides the toast out in 220 ms. |
-| `KeypadSheet` / `DurationKeypad` + `DurationKeypadState` | Right-to-left `h:mm` entry with quick chips. A value outside the range shows the reason, and 완료 stays disabled until the value fits. Hardware keys work: digits, Backspace, Enter, Esc. |
+| `WheelSheet` / `DurationWheel` / `WheelColumn` + `DurationWheelState`, `WheelMath` | The 시간/분 wheel picker (version B: no band, 56 sp centre digits in the accent text colour, ≈33 sp neighbours curving away on a 22° drum, 54 dp rows, unit labels on the digits' baseline). Drag 1:1, fling + snap (`pos + v·380 ms`, 220–1100 ms ease-out), the hours wheel stops at its ends with a 0.35 rubber band, the minutes wheel loops, tap a neighbour to jump, a tick (pulse + `CLOCK_TICK` haptic) per step. Past the maximum the minutes settle back (24시간 → 00). Quick chips (the lock sheet adds 하루). A value outside the range shows the reason, and 완료 stays disabled. 취소 is text only and 완료 is twice its width (`.drow`); the lock sheet's title is 직접 정하기. The sheet state only takes settled or outside values (`WheelGoal`); the numbers a wheel passes feed the live end line only. Keys: ↑/↓ ±1, PgUp/PgDn ±5, Home/End (hours), Enter, Esc. TalkBack: each wheel is an adjustable node ("2시간"), swipe up/down moves one item. Reduce motion: no fling and no pulse. Ranges: lock 1분–24시간, emergency wait 5분–3시간, daily and app goals up to 12시간, alarm time of day. |
 | `FloatingTabBar` | Five icon tabs with a sliding glass indicator, plus the round 바로 잠그기 button, 8 dp above the navigation bar. Screens leave `TabBarDefaults.ContentBottomPadding` (132 dp) at the bottom. |
 | `ListGroup`, `ListRow`, `ListDivider`, `RowIconTile` | Toss-style settings rows. A row can end in a value, a chevron, a check or a switch. `below` stacks a control under the row header. |
-| `SegmentedControl`, `DeepOffChip`, `TimeChip`, `DeepOffSwitch`, `PrimaryButton`, `GlassButton`, `RoundGlassButton` | Chips and segments give a light haptic tick when they change. |
+| `SegmentedControl`, `DeepOffChip`, `TimeChip`, `DeepOffSwitch`, `PrimaryButton`, `GlassButton`, `TextActionButton`, `RoundGlassButton` | Chips and segments give a light haptic tick when they change. |
 
 Every component file has `@Preview`s that use `PreviewSurface`.
 
@@ -68,9 +68,9 @@ adb shell am start -n pony.tothemoon.focusguard/pony.tothemoon.focusguard.debug.
 | `mode` | `system`, `dark`, `light` |
 | `card` | `1`, `2`, `3` |
 | `reduce` | `true`, `false` |
-| `section` | `all`, `theme`, `characters`, `stages`, `cards`, `toasts`, `keypad`, `list`, `controls` |
+| `section` | `all`, `theme`, `characters`, `stages`, `cards`, `toasts`, `wheel`, `list`, `controls` |
 | `stage` | `0`–`4` (the large character) |
-| `sheet` | `true` opens the keypad sheet |
+| `sheet` | `true` opens the wheel sheet |
 
 ## App screens (`ui/screens/`)
 
