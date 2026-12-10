@@ -1,5 +1,9 @@
 package pony.tothemoon.focusguard.ui.screens
 
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.addPathNodes
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -39,7 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Emergency
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -266,10 +271,39 @@ fun AppIcon(packageName: String, label: String, modifier: Modifier = Modifier, s
     }
 }
 
-/** A still character, e.g. avatars in lists (DESIGN.md: static variant). */
+/**
+ * A character sized like the mockup's `.eyes` / `.avs` box: the body fills 88 % of [box].
+ * [Character] draws in a 150-unit view with room around the body for accessories and anger
+ * effects (body = 59 %), so it is drawn 1.5× and allowed to spill past its slot, which keeps the
+ * layout the mockup's size.
+ */
+@Composable
+fun MockCharacter(
+    variant: Int,
+    box: Dp,
+    modifier: Modifier = Modifier,
+    stage: Int = 0,
+    live: Boolean = false,
+    sleeping: Boolean = false,
+    praise: Boolean = false,
+    glance: Offset? = null,
+) {
+    Box(modifier.size(box), contentAlignment = Alignment.Center) {
+        Character(
+            variant = variant, size = box * CHARACTER_DRAW_SCALE, stage = stage, live = live,
+            sleeping = sleeping, praise = praise, glance = glance,
+            modifier = Modifier.wrapContentSize(unbounded = true),
+        )
+    }
+}
+
+/** 150-unit view ÷ 100-unit body box (body 88 of 100 in the mockup, 88 of 150 in [Character]). */
+private const val CHARACTER_DRAW_SCALE = 1.5f
+
+/** A still character, e.g. avatars in lists (DESIGN.md: static variant); [size] is the mockup box. */
 @Composable
 fun CharacterFace(variant: Int, size: Dp, modifier: Modifier = Modifier, stage: Int = 0) {
-    Character(variant = variant, size = size, stage = stage, live = false, modifier = modifier)
+    MockCharacter(variant, size, modifier, stage = stage)
 }
 
 /** `.line`: a 3 dp progress line (paper on dark, ink on light). */
@@ -285,6 +319,18 @@ fun ProgressLine(progress: Float, modifier: Modifier = Modifier) {
     )
 }
 
+/** The mockup's `siren` line icon (24-unit view, 1.8 stroke, round caps) for 긴급전화. */
+val SirenIcon: ImageVector by lazy {
+    ImageVector.Builder("Siren", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = addPathNodes("M7 17v-5a5 5 0 0 1 10 0v5M5 17h14v3H5zM12 3v2M4.5 6l1.5 1.2M19.5 6 18 7.2"),
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.8f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ).build()
+}
+
 /** 긴급전화 · 전화 · 알람: always reachable from the lock and wait screens (`.calls`). */
 @Composable
 fun AlwaysOpenRow(items: List<AlwaysOpen>, onOpen: (AlwaysOpen) -> Unit, modifier: Modifier = Modifier) {
@@ -293,7 +339,7 @@ fun AlwaysOpenRow(items: List<AlwaysOpen>, onOpen: (AlwaysOpen) -> Unit, modifie
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoundGlassButton(
                     icon = when (item) {
-                        AlwaysOpen.EMERGENCY_CALL -> Icons.Rounded.Emergency
+                        AlwaysOpen.EMERGENCY_CALL -> SirenIcon
                         AlwaysOpen.PHONE -> Icons.Rounded.Call
                         AlwaysOpen.ALARM -> Icons.Rounded.Alarm
                     },

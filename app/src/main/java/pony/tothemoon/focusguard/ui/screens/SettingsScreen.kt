@@ -1,5 +1,7 @@
 package pony.tothemoon.focusguard.ui.screens
 
+import androidx.compose.ui.unit.em
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -123,19 +125,23 @@ fun SettingsScreen(
     ScreenColumn {
         ScreenTitle("설정") { InfoChip(if (hasUpdate) "v$versionName · 업데이트 있어요" else "v$versionName · 최신", large = true) }
         // Big profile card.
-        HeroGlass(onClick = onProfile, padding = PaddingValues(20.dp)) {
+        // `.pcard`: the character big on the left, nickname, friend code and a small inverted 프로필 편집 pill.
+        HeroGlass(onClick = onProfile, padding = PaddingValues(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Character(characterVariant(me.characterId), size = 72.dp, live = true)
+                MockCharacter(characterVariant(me.characterId), box = 118.dp, live = true)
                 Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                    Text(me.nickname.ifBlank { "나" }, style = DeepOff.type.h2, color = c.text)
-                    Text("친구 코드 ${me.code}", style = DeepOff.type.rowSub, color = c.text2)
+                    Text(me.nickname.ifBlank { "나" }, style = DeepOff.type.h2, color = c.text, maxLines = 1)
+                    Text(me.code, style = DeepOff.type.rowSub.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.06.em), color = c.text2)
+                    Row(
+                        Modifier.padding(top = 10.dp).height(36.dp).clip(DeepOffShapes.Pill)
+                            .background(if (c.isDark) c.paper else c.ink).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Edit, null, Modifier.size(15.dp), tint = if (c.isDark) c.ink else c.paper)
+                        Text("프로필 편집", style = DeepOff.type.label.copy(fontWeight = FontWeight.SemiBold), color = if (c.isDark) c.ink else c.paper, modifier = Modifier.padding(start = 6.dp))
+                    }
                 }
             }
-            Box(
-                Modifier.padding(top = 16.dp).fillMaxWidth().height(44.dp).clip(DeepOffShapes.Pill)
-                    .background(if (c.isDark) c.paper.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.7f)),
-                contentAlignment = Alignment.Center,
-            ) { Text("프로필 편집", style = DeepOff.type.value, color = c.text) }
         }
 
         GroupTitle("잠금")

@@ -97,7 +97,7 @@ fun GoalsScreen(
         BackTitle("사용 목표", onBack, centered = true)
         HeroGlass(padding = PaddingValues(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Character(characterVariant, size = 76.dp, stage = stage, live = true)
+                MockCharacter(characterVariant, box = 96.dp, stage = stage, live = true)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     MoodChip(stage)
                     Text(stageLine(stage), style = DeepOff.type.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 8.dp))

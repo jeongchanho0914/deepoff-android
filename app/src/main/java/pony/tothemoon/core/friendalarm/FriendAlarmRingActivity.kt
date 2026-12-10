@@ -1,5 +1,6 @@
 package pony.tothemoon.core.friendalarm
 
+import pony.tothemoon.focusguard.ui.screens.MockCharacter
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
@@ -305,7 +306,7 @@ internal fun RingScreen(
                         )
                     }
                 }
-                Character(character.ordinal, size = 170.dp, live = true, sleeping = dismissed && replied, praise = dismissed && !replied)
+                MockCharacter(character.ordinal, box = 156.dp, live = true, sleeping = dismissed && replied, praise = dismissed && !replied)
             }
             Text(
                 "${name}님이 보냈어요", style = DeepOff.type.body.copy(fontWeight = FontWeight.SemiBold), color = c.text2,

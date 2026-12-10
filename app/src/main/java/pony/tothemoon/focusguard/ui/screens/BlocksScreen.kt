@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -89,7 +88,7 @@ fun BlocksScreen(
     val installed = remember(installedApps) { installedApps.map { it.packageName }.toSet() }
     val labelOf = remember(installedApps) { installedApps.associate { it.packageName to it.name } }
     ScreenColumn {
-        ScreenTitle("차단") { RoundGlassButton(Icons.Rounded.Tune, "더 많은 차단 설정", onMore) }
+        ScreenTitle("차단") { RoundGlassButton(Icons.Rounded.Add, "서비스 추가", onMore) }
         SegmentedControl(listOf("숏폼", "열어 둘 앱"), tab, { tab = it })
         Spacer(Modifier.height(18.dp))
         if (tab == 0) {

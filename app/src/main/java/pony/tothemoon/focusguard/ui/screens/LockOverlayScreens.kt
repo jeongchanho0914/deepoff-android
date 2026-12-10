@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,30 +116,27 @@ private fun LockFace(
     banner: @Composable () -> Unit,
 ) {
     val c = DeepOff.colors
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars),
+    ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars)
+        Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
             .padding(horizontal = ScreenSide, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         TopChips("집중 잠금", "${m.endClock}까지")
         banner()
-        HeroGlass(padding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 20.dp)) {
+        HeroGlass(padding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 22.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Character(m.characterVariant, size = 112.dp, live = true)
-                Text(
-                    LockOverlayDisplay.countdown(m.remainingMs),
-                    style = DeepOff.type.timer.copy(fontSize = 64.sp, letterSpacing = (-0.04).em),
-                    color = c.text,
-                    modifier = Modifier.padding(top = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                Text("${m.endClock}에 끝나요", style = DeepOff.type.body, color = c.text2)
-                Text(m.line, style = DeepOff.type.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-                ProgressLine(1f - m.remainingMs.toFloat() / m.totalMs.coerceAtLeast(1L), Modifier.padding(top = 16.dp, start = 24.dp, end = 24.dp))
+                MockCharacter(m.characterVariant, box = 128.dp, live = true)
+                BigClock(LockOverlayDisplay.countdown(m.remainingMs), Modifier.padding(top = 8.dp))
+                Text("${m.endClock}에 끝나요", style = DeepOff.type.body, color = c.text2, modifier = Modifier.padding(top = 8.dp))
+                ProgressLine(m.remainingMs.toFloat() / m.totalMs.coerceAtLeast(1L), Modifier.padding(top = 18.dp).widthIn(max = 280.dp))
                 if (m.hourly != null) UsageMini(m)
+                Caption(m.line.ifBlank { "화면을 건드리면 눈이 따라와요" }, center = true, modifier = Modifier.padding(top = 12.dp))
             }
         }
-        Text("화면을 건드리면 눈이 따라와요", style = DeepOff.type.caption, color = c.text3, modifier = Modifier.padding(top = 10.dp))
         if (m.openApps.isNotEmpty()) {
             Row(
                 Modifier.padding(top = 16.dp).horizontalScroll(rememberScrollState()),
@@ -153,9 +154,9 @@ private fun LockFace(
                 }
             }
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.weight(1f).heightIn(min = 22.dp))
         AlwaysOpenRow(AlwaysOpen.entries, onAlwaysOpen)
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(14.dp))
         when (val ctl = m.control) {
             is EmergencyControl.Hold -> HoldButton(ctl.label, ctl.holdMs, onBeginWait, holdingLabel = "계속 누르세요…", doneLabel = "기다림을 시작해요")
             is EmergencyControl.Off -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -164,48 +165,80 @@ private fun LockFace(
             }
         }
     }
+    }
 }
 
+/** `.lockv .big`: the 64 sp countdown, SemiBold like the mockup. */
+@Composable
+private fun BigClock(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = DeepOff.type.timer.copy(fontSize = 64.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.05).em),
+        color = DeepOff.colors.text,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/** `.usage`: today's total big, the change against yesterday at this hour, per-hour bars and the 0–24 axis. */
 @Composable
 private fun UsageMini(m: LockScreenModel) {
     val c = DeepOff.colors
     val hourly = m.hourly ?: return
     Column(
-        Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(22.dp))
-            .background(if (c.isDark) c.paper.copy(alpha = 0.06f) else c.ink.copy(alpha = 0.04f)).padding(14.dp),
+        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(26.dp))
+            .background(if (c.isDark) c.ink.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.42f))
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                buildAnnotatedString {
-                    append("오늘 화면 시간 ")
-                    withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.Bold)) { append(formatDuration(m.todayMinutes)) }
-                },
-                style = DeepOff.type.label.copy(fontWeight = FontWeight.Medium), color = c.text2, modifier = Modifier.weight(1f),
-            )
-        }
-        m.vsYesterdayMinutes?.let { d ->
-            Text(
-                when {
-                    d < 0 -> "어제 이맘때보다 ${formatDuration(-d)} 적어요"
-                    d > 0 -> "어제 이맘때보다 ${formatDuration(d)} 많아요"
-                    else -> "어제 이맘때와 같아요"
-                },
-                style = DeepOff.type.caption, color = if (d < 0) c.accentText else c.text3, modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Canvas(Modifier.fillMaxWidth().height(40.dp).padding(top = 10.dp)) {
-            val n = 24
-            val step = size.width / n
-            val bw = step * 0.55f
-            val maxV = maxOf(20, hourly.maxOrNull() ?: 0).toFloat()
-            for (i in 0 until n) {
-                val v = hourly.getOrElse(i) { 0 }
-                val h = maxOf(2.dp.toPx(), size.height * (v / maxV))
-                drawRoundRect(
-                    if (i == m.nowHour) c.accent else c.text.copy(alpha = if (i > m.nowHour) 0.15f else 0.7f),
-                    Offset(i * step + (step - bw) / 2, size.height - h), Size(bw, h), CornerRadius(bw / 2),
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text("오늘 화면 시간", style = DeepOff.type.caption.copy(fontSize = 12.sp), color = c.text3)
+                Text(
+                    formatDuration(m.todayMinutes),
+                    style = DeepOff.type.title.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.04).em),
+                    color = c.text,
                 )
             }
+            m.vsYesterdayMinutes?.let { d ->
+                Text(
+                    buildAnnotatedString {
+                        append(if (d == 0) "어제 이맘때와 " else "어제 이맘때보다 ")
+                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) {
+                            append(
+                                when {
+                                    d < 0 -> "${formatDuration(-d)} 적어요"
+                                    d > 0 -> "${formatDuration(d)} 많아요"
+                                    else -> "같아요"
+                                },
+                            )
+                        }
+                    },
+                    style = DeepOff.type.caption.copy(fontSize = 12.sp), color = c.text3, textAlign = TextAlign.End,
+                    modifier = Modifier.padding(start = 10.dp),
+                )
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().height(64.dp).padding(top = 8.dp)) {
+            val n = 24
+            val step = size.width / n
+            val bw = step * 0.62f
+            val maxV = maxOf(30, hourly.maxOrNull() ?: 0).toFloat()
+            for (i in 0 until n) {
+                val x = i * step + (step - bw) / 2
+                if (i > m.nowHour) {
+                    // Hours still to come: a short flat dash (`.u-f`).
+                    drawRoundRect(c.text.copy(alpha = 0.18f), Offset(x, size.height - 3.dp.toPx()), Size(bw, 3.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+                } else {
+                    val v = hourly.getOrElse(i) { 0 }
+                    val h = maxOf(3.dp.toPx(), (size.height - 3.dp.toPx()) * (v / maxV))
+                    drawRoundRect(
+                        if (i == m.nowHour) c.accent else c.text.copy(alpha = 0.5f),
+                        Offset(x, size.height - h), Size(bw, h), CornerRadius(bw / 2),
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf("0시", "6", "12", "18", "24").forEach { Text(it, style = DeepOff.type.caption.copy(fontSize = 10.sp), color = c.text3) }
         }
     }
 }
@@ -214,30 +247,35 @@ private fun UsageMini(m: LockScreenModel) {
 private fun WaitFace(m: LockScreenModel, onAlwaysOpen: (AlwaysOpen) -> Unit, onCancelWait: () -> Unit, onUnlock: () -> Unit) {
     val c = DeepOff.colors
     val w = LockOverlayDisplay.waitScreen(m.emergency, m.waitMinutes)
+    val waitLeft = ((m.emergency as? EmergencyUnlockState.Waiting)?.remainingMs ?: 0L).toFloat() /
+        (m.waitMinutes * 60_000L).coerceAtLeast(1L)
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars),
+    ) {
+    // Fills the screen so the buttons sit at the bottom (`.spacer`), and still scrolls on short screens.
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars)
+        Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
             .padding(horizontal = ScreenSide, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         TopChips("긴급 해제 대기", w.chip)
-        Spacer(Modifier.height(24.dp))
-        Character(m.characterVariant, size = 150.dp, live = true, sleeping = !w.ready)
-        Text(
-            w.clock,
-            style = DeepOff.type.timer.copy(fontSize = 64.sp, letterSpacing = (-0.04).em),
-            color = c.text, modifier = Modifier.padding(top = 22.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        Text(w.line, style = DeepOff.type.body, color = c.text2)
-        Text(
-            if (w.ready) "지금 풀면 이번 잠금은 지키지 못한 걸로 남아요" else "조금만 기다리면 마음이 바뀔 수도 있어요",
-            style = DeepOff.type.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Caption("기다리는 동안에도 긴급전화·전화·알람은 그대로 쓸 수 있어요", center = true, modifier = Modifier.padding(top = 18.dp))
-        Spacer(Modifier.height(24.dp))
+        // `.herog`: the sleeping character, the countdown, when it opens, the time left as a line.
+        HeroGlass(padding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 26.dp)) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                MockCharacter(m.characterVariant, box = 128.dp, live = true, sleeping = !w.ready)
+                BigClock(w.clock, Modifier.padding(top = 8.dp))
+                Text(w.line, style = DeepOff.type.body, color = c.text2, modifier = Modifier.padding(top = 8.dp))
+                ProgressLine(waitLeft, Modifier.padding(top = 18.dp).widthIn(max = 280.dp))
+                Caption(
+                    if (w.ready) "지금 풀면 이번 잠금은 지키지 못한 걸로 남아요" else "기다리는 동안에도 긴급전화·전화·알람은 그대로 쓸 수 있어요",
+                    center = true, modifier = Modifier.padding(top = 14.dp).widthIn(max = 260.dp),
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
         AlwaysOpenRow(AlwaysOpen.entries, onAlwaysOpen)
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(14.dp))
         if (w.ready) {
             GlassButton("계속 집중하기", onCancelWait, Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
@@ -247,4 +285,4 @@ private fun WaitFace(m: LockScreenModel, onAlwaysOpen: (AlwaysOpen) -> Unit, onC
         }
     }
 }
-
+}

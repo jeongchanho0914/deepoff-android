@@ -121,9 +121,9 @@ fun LockConfirmContent(
                 Box(Modifier.size(40.dp, 5.dp).clip(DeepOffShapes.Pill).background(c.text3))
             }
             Row(Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Character(
+                MockCharacter(
                     variant = characterVariant,
-                    size = 64.dp,
+                    box = 64.dp,
                     live = true,
                     glance = if (holding) Offset(0.15f, 0.8f) else null,
                 )

@@ -114,7 +114,7 @@ fun HomeScreen(
                 Modifier.size(48.dp).clip(CircleShape).background(DeepOff.colors.glass2).clickable(onClick = onProfile)
                     .semantics { contentDescription = "내 프로필" },
                 contentAlignment = Alignment.Center,
-            ) { CharacterFace(characterVariant, 40.dp) }
+            ) { CharacterFace(characterVariant, 32.dp) }
             Spacer(Modifier.weight(1f))
             SegmentedControl(listOf("지금", "이번 주"), view, { view = it }, Modifier.width(196.dp))
             Spacer(Modifier.weight(1f))

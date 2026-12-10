@@ -348,7 +348,7 @@ fun CharacterCardContent(
     val praise = emotion.praise && stage == 0
     Column(CardPad.angerShake(stage), horizontalAlignment = Alignment.CenterHorizontally) {
         CardHead(name) { MoodChip(stage, praise) }
-        Character(variant = variant, size = 150.dp, stage = stage, live = live, praise = praise, modifier = Modifier.padding(top = 14.dp))
+        MockCharacter(variant, box = 150.dp, stage = stage, live = live, praise = praise, modifier = Modifier.padding(top = 14.dp))
         Text(
             if (praise) "어제 목표를 지켰어요! $name${KoreanText.subjectParticle(name)} 개운하게 일어났어요" else stageLine(stage),
             style = TextStyle(fontFamily = DeepOff.type.title.fontFamily, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 27.sp, letterSpacing = (-0.03).em),
@@ -434,7 +434,7 @@ fun LockCardContent(
             items = listOf("휴대폰 전체", "고른 앱만"),
             selectedIndex = if (scope == LockScope.WHOLE_PHONE) 0 else 1,
             onSelect = { onScope(if (it == 0) LockScope.WHOLE_PHONE else LockScope.APPS_ONLY) },
-            modifier = Modifier.padding(top = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
         )
         Spacer(Modifier.weight(1f))
         PrimaryButton("지금 잠그기", onLockNow, Modifier.fillMaxWidth().padding(top = 12.dp).semantics {
@@ -565,9 +565,9 @@ private fun TwoBars(p: LockProjection) {
 /** Card heights for the stack (the stage height follows the front card). */
 fun homeCardHeight(card: pony.tothemoon.focusguard.ui.screens.model.HomeCard, shape: HomeCardShape, usageApps: Int): Dp = when (card) {
     pony.tothemoon.focusguard.ui.screens.model.HomeCard.LOCK -> when (shape) {
-        HomeCardShape.BAR -> 420.dp
-        HomeCardShape.TIMELINE -> 520.dp
-        HomeCardShape.TWO_BARS -> 420.dp
+        HomeCardShape.BAR -> 452.dp
+        HomeCardShape.TIMELINE -> 556.dp
+        HomeCardShape.TWO_BARS -> 452.dp
     }
     pony.tothemoon.focusguard.ui.screens.model.HomeCard.USE -> (268 + 40 * usageApps).dp
     pony.tothemoon.focusguard.ui.screens.model.HomeCard.RECORD -> 390.dp

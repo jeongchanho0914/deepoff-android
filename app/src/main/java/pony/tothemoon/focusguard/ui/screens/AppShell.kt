@@ -1,5 +1,11 @@
 package pony.tothemoon.focusguard.ui.screens
 
+import pony.tothemoon.focusguard.ui.theme.DeepOff
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
@@ -300,6 +306,12 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
             }
         }
         if (routes.isEmpty()) {
+            // Android has no backdrop blur here, so fade the page out under the bar instead of
+            // letting list text show through the glass.
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(96.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, DeepOff.colors.ground.copy(alpha = 0.92f)))),
+            )
             FloatingTabBar(
                 selectedIndex = tab,
                 onSelect = { tab = it },

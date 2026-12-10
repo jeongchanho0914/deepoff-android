@@ -97,7 +97,7 @@ The lock overlay keeps its timing, pomodoro break banner and completion screen; 
 Debug builds open any screen with sample data (no account needed) through `MainActivity` extras. Theme extras write the real theme settings, so the overlay follows too.
 
 ```sh
-adb shell am start -n pony.tothemoon.focusguard/.MainActivity \
+adb shell am start -S -n pony.tothemoon.focusguard/.MainActivity \
   --ez sample true --es screen settings --es palette purple --es mode dark
 ```
 
@@ -110,7 +110,9 @@ adb shell am start -n pony.tothemoon.focusguard/.MainActivity \
 | `palette` / `mode` | as above |
 | `shape` | `1`, `2`, `3` (잠그기 card graph) |
 
-Release builds ignore these extras (`BuildConfig.DEBUG`).
+Add `-S` to `am start` (or `am force-stop pony.tothemoon.focusguard` first) when switching screens: a running app keeps the screen it was opened with. Release builds ignore these extras (`BuildConfig.DEBUG`).
+
+Characters on these screens use `MockCharacter(variant, box)`, where `box` is the mockup's `.eyes` / `.avs` size: the body fills 88 % of it, as in the mockup. `Character` itself draws the body at 59 % of its size to leave room for accessories and anger effects.
 
 ## Compatibility layer (older screens)
 

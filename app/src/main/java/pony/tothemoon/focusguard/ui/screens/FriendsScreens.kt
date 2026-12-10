@@ -1,5 +1,6 @@
 package pony.tothemoon.focusguard.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -274,10 +275,13 @@ fun ProfileScreen(
     var nickname by remember(me.nickname) { mutableStateOf(me.nickname) }
     ScreenColumn {
         BackTitle("프로필", onBack, centered = true)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Character(chosen.ordinal, size = 132.dp, live = true)
-            Text(chosen.koreanName, style = DeepOff.type.caption.copy(fontSize = 13.sp), color = c.text3, modifier = Modifier.padding(top = 12.dp))
-            Text(me.nickname.ifBlank { "나" }, style = DeepOff.type.h2, color = c.text)
+        // `.phero`: the chosen character big in a glass card, its name, then the nickname.
+        HeroGlass(padding = PaddingValues(top = 26.dp, bottom = 22.dp, start = 20.dp, end = 20.dp)) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                MockCharacter(chosen.ordinal, box = 116.dp, live = true)
+                Text(chosen.koreanName, style = DeepOff.type.h2, color = c.text, modifier = Modifier.padding(top = 14.dp))
+                Text(me.nickname.ifBlank { "나" }, style = DeepOff.type.caption.copy(fontSize = 13.sp), color = c.text3)
+            }
         }
         Row(Modifier.fillMaxWidth().padding(top = 26.dp, bottom = 12.dp, start = 4.dp), verticalAlignment = Alignment.Bottom) {
             Text("캐릭터 고르기", style = DeepOff.type.groupTitle.copy(fontSize = 19.sp), color = c.text, modifier = Modifier.weight(1f))
