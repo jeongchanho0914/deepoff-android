@@ -199,6 +199,50 @@ class DurationWheelStateTest {
     }
 
     @Test
+    fun `24시간에서 분 휠을 돌려도 분은 00으로 돌아간다`() {
+        var state = DurationWheelState(hours = 24, minutes = 0)
+        val minutes = WheelGoal(DurationWheelState.MINUTE_COUNT, loop = true, start = 0)
+        // The wheel aims at 20 and hands it to the state at once; the 24-hour rule sends it back to 00.
+        val seen = minutes.aim(20).let { minutes.aims }
+        state = state.withMinutes(minutes.value).settled()
+        assertEquals(0, state.minutes)
+        // The value did not change, yet the aim asks for a new check: the wheel must go back 20 items.
+        assertEquals(-20, minutes.stepsTo(state.minutes, seen))
+        // ↑ (one item) the same way.
+        minutes.aim(minutes.target - 20)
+        val up = minutes.aim(minutes.target + 1).let { minutes.aims }
+        state = state.withMinutes(minutes.value).settled()
+        assertEquals(-1, minutes.stepsTo(state.minutes, up))
+    }
+
+    @Test
+    fun `도는 중에 누른 칩과 완료는 휠이 가는 값을 쓴다`() {
+        var state = DurationWheelState.open(120, maxMinutes = DurationWheelState.LOCK_MAX_MINUTES)
+        val hours = WheelGoal(state.hourCount, loop = false, start = state.hours)
+        // A fling aims at 6: the state takes 6:00 before the wheel arrives, so 완료 would confirm 6시간.
+        hours.aim(6)
+        state = state.withHours(hours.value).settled()
+        assertEquals(360, state.totalMinutes)
+        assertTrue(state.canConfirm)
+        // 2시간 while it turns is a change again, and the wheel is sent back.
+        state = state.chip(120)
+        assertEquals(-4, hours.stepsTo(state.hours, hours.aims))
+    }
+
+    @Test
+    fun `늦게 온 확인은 새로 겨눈 휠을 되돌리지 않는다`() {
+        val hours = WheelGoal(25, loop = false, start = 2)
+        hours.aim(6)
+        val first = hours.aims
+        hours.aim(9)
+        // A check for the first aim arrives after the second: it does nothing (the second one's check follows).
+        assertEquals(0, hours.stepsTo(6, first))
+        assertEquals(0, hours.stepsTo(9, hours.aims))
+        assertEquals(-3, hours.stepsTo(6, hours.aims))
+        assertEquals(first + 1, hours.aims)
+    }
+
+    @Test
     fun `휠 읽어주기는 2시간처럼 단위를 붙여 읽는다`() {
         assertEquals("2시간", WheelMath.valueText(2, "시간"))
         assertEquals("40분", WheelMath.valueText(40, "분"))

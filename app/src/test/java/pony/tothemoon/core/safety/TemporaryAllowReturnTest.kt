@@ -1,6 +1,8 @@
 package pony.tothemoon.core.safety
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pony.tothemoon.feature.timer.service.AllowedAppSessionTracker
@@ -88,6 +90,11 @@ class TemporaryAllowReturnTest {
         } finally {
             tracker.reset()
         }
+        assertEquals("com.google.android.dialer", LockStabilitySafety.dialerLaunchPackage("com.google.android.dialer", "com.samsung.android.dialer"))
+        // No default dialer: the system chooser resolves as "android", never a grace target.
+        assertEquals("com.samsung.android.dialer", LockStabilitySafety.dialerLaunchPackage("android", "com.samsung.android.dialer"))
+        assertNull(LockStabilitySafety.dialerLaunchPackage("android", null))
+        assertNull(LockStabilitySafety.dialerLaunchPackage(null, null))
     }
 
     @Test
