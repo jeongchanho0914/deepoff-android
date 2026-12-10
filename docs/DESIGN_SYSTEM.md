@@ -105,7 +105,7 @@ adb shell am start -S -n pony.tothemoon.focusguard/.MainActivity \
 |---|---|
 | `screen` | `home`, `week`, `schedule`, `blocks`, `blocks-apps`, `friends`, `settings`, `profile`, `goals`, `alarms`, `alarm-send`, `confirm`, `confirm-off`, `lock`, `lock-off`, `lock-wait`, `lock-ready`, `alarm-ring` |
 | `card` | `use`, `rec`, `char`, `lock` (front card on 홈) |
-| `stage` | `0`–`4` (character mood) |
+| `stage` | `0`–`4` (character mood); `--es stage 3` and `--ei stage 3` both work |
 | `sample` | `true` shows sample data and skips onboarding and sign-in |
 | `palette` / `mode` | as above |
 | `shape` | `1`, `2`, `3` (잠그기 card graph) |
