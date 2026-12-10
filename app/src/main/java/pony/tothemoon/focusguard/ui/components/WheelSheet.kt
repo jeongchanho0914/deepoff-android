@@ -392,9 +392,10 @@ fun DurationWheel(
             textAlign = TextAlign.Center,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassButton("취소", onCancel, Modifier.weight(1f))
-            PrimaryButton("완료", confirm, Modifier.weight(1f), enabled = state.canConfirm)
+        // `.drow`: 취소 as text, 완료 twice as wide.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextActionButton("취소", onCancel, Modifier.weight(1f))
+            PrimaryButton("완료", confirm, Modifier.weight(2f), enabled = state.canConfirm)
         }
     }
 }
@@ -455,7 +456,7 @@ fun WheelSheet(
 private fun WheelPreview() = PreviewSurface {
     var s by remember { mutableStateOf(DurationWheelState.open(85)) }
     Box(Modifier.glass(glassStyle(solid = true), DeepOffShapes.Sheet)) {
-        DurationWheel(s, { f -> s = f(s) }, onCancel = {}, onConfirm = {}, note = { "오후 9:40까지" }, title = "잠글 시간", chips = DurationWheelState.LOCK_CHIPS)
+        DurationWheel(s, { f -> s = f(s) }, onCancel = {}, onConfirm = {}, note = { "오후 9:40까지" }, title = "직접 정하기", chips = DurationWheelState.LOCK_CHIPS)
     }
 }
 
@@ -463,6 +464,6 @@ private fun WheelPreview() = PreviewSurface {
 @Composable
 private fun WheelInvalidPreview() = PreviewSurface(dark = false) {
     Box(Modifier.glass(glassStyle(solid = true), DeepOffShapes.Sheet).height(520.dp)) {
-        DurationWheel(DurationWheelState(0, 0), {}, onCancel = {}, onConfirm = {}, note = { "" }, title = "잠글 시간", chips = DurationWheelState.LOCK_CHIPS)
+        DurationWheel(DurationWheelState(0, 0), {}, onCancel = {}, onConfirm = {}, note = { "" }, title = "직접 정하기", chips = DurationWheelState.LOCK_CHIPS)
     }
 }

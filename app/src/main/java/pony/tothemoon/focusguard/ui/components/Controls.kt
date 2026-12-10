@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.semantics.semantics
@@ -84,6 +86,21 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = DeepOff.type.rowTitle, color = if (enabled) c.onAccent else c.text3, textAlign = TextAlign.Center)
+    }
+}
+
+/** A text-only action (`.btn.text`: 취소 in the wheel sheet): 48 dp tall, secondary ink, medium weight. */
+@Composable
+fun TextActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(DeepOffShapes.Pill)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = DeepOff.type.rowTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = DeepOff.colors.text2)
     }
 }
 

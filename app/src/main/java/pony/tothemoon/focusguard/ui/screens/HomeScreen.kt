@@ -227,7 +227,7 @@ private fun HomeStack(
             onDismiss = { wheel = false },
             onConfirm = { minutes = it; custom = true; wheel = false },
             note = { "${KoreanText.endAt(LocalTime.now(), it)}까지" },
-            title = "잠글 시간",
+            title = "직접 정하기",
             minMinutes = 1,
             maxMinutes = DurationWheelState.LOCK_MAX_MINUTES,
             chips = DurationWheelState.LOCK_CHIPS,
