@@ -1,6 +1,8 @@
 package pony.tothemoon.focusguard.ui.screens.model
 
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 
 /** Small Korean text helpers shared by the screens (pure, JVM-testable). */
 object KoreanText {
@@ -20,6 +22,16 @@ object KoreanText {
         return (if (crossesMidnight) "내일 " else "") + clock(now.plusSeconds(seconds))
     }
 
+    /**
+     * The clock of the instant [endMs] seen at [nowMs] in [zone], "내일" when it falls on a later day. Both are
+     * whole instants, so nothing is rounded away (a lock ending at 4:41:00.5 reads 4:41 at 4:40:00.7).
+     */
+    fun endAtMs(nowMs: Long, endMs: Long, zone: ZoneId): String {
+        val now = Instant.ofEpochMilli(nowMs).atZone(zone)
+        val end = Instant.ofEpochMilli(endMs).atZone(zone)
+        return (if (end.toLocalDate().isAfter(now.toLocalDate())) "내일 " else "") + clock(end.toLocalTime())
+    }
+
     private const val SECONDS_PER_DAY = 24 * 60 * 60
 
     /** True when the last syllable of [word] has a final consonant (받침); non-Hangul counts as none. */
@@ -31,6 +43,9 @@ object KoreanText {
 
     /** 을/를 after [word]. */
     fun objectParticle(word: String): String = if (hasFinalConsonant(word)) "을" else "를"
+
+    /** 은/는 after [word]. */
+    fun topicParticle(word: String): String = if (hasFinalConsonant(word)) "은" else "는"
 
     /** 이/가 after [word]. */
     fun subjectParticle(word: String): String = if (hasFinalConsonant(word)) "이" else "가"
