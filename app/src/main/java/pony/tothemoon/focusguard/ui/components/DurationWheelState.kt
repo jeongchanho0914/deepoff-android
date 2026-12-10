@@ -139,6 +139,31 @@ object WheelMath {
     fun accessibilitySteps(count: Int): Int = (count - 2).coerceAtLeast(0)
 }
 
+/**
+ * Where one wheel is heading, kept apart from the number under the centre. The value a wheel follows is only
+ * ever a settled value or one set from outside (a chip, a key, the 24시간 fix), never a number it passes on
+ * the way: a value at the target is the wheel's own settle coming back, anything else is a new target.
+ * (Following passed numbers raced the move: an older one arrived after a newer was passed and turned the
+ * wheel back, so a chip stopped two items in.)
+ */
+class WheelGoal(private val count: Int, private val loop: Boolean, start: Int) {
+    /** The whole item the wheel is heading to; not wrapped, so a looping wheel keeps its direction. */
+    var target: Int = start
+        private set
+
+    val value: Int get() = WheelMath.wrap(target, count)
+
+    /** Aims at [index] (clamped on a wheel that does not loop) and returns the new target. */
+    fun aim(index: Int): Int {
+        target = WheelMath.clampIndex(index, count, loop)
+        return target
+    }
+
+    /** Items to move so the wheel shows [value]; 0 when it is already heading there. */
+    fun stepsTo(value: Int): Int =
+        if (loop) WheelMath.shortestDelta(this.value, value, count) else value - target
+}
+
 /** `UI.dur`: 45 → "45분", 60 → "1시간", 90 → "1시간 30분". */
 fun formatDuration(minutes: Int): String {
     val h = minutes / 60

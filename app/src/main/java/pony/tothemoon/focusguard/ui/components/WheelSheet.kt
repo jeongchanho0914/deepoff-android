@@ -101,8 +101,9 @@ private val PulseEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
  * haptic) per step. Reduce motion: no fling and no pulse, release snaps to the nearest item.
  * TalkBack: an adjustable node ("2시간"), swipe up/down = one item.
  *
- * [value] is controlled: [onValueChange] reports the item under the centre while moving, [onSettle] where
- * the wheel came to rest; a new [value] from outside (a chip, the 24-hour fix) animates the wheel there.
+ * [value] is controlled and only ever a settled value: [onValueChange] reports the item under the centre
+ * while moving (for live text; never feed it back as [value], see [WheelGoal]), [onSettle] where the wheel
+ * came to rest; a new [value] from outside (a chip, the 24-hour fix) animates the wheel there.
  */
 @Composable
 fun WheelColumn(
@@ -129,40 +130,33 @@ fun WheelColumn(
 
     val position = remember { Animatable(value.toFloat()) }
     val pulse = remember { Animatable(1f) }
-    // The whole item the wheel is heading to (not wrapped, so a looping wheel keeps its direction).
-    var goal by remember { mutableIntStateOf(value) }
-    // The last value this wheel reported itself; any other [value] was set from outside.
-    var reported by remember { mutableIntStateOf(value) }
+    val goal = remember(count, loop) { WheelGoal(count, loop, value) }
     var focused by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
 
     fun indexAt(p: Float): Int = WheelMath.wrap(WheelMath.clampIndex(p.roundToInt(), count, loop), count)
 
     suspend fun settleTo(target: Int, durationMs: Int) {
-        val t = WheelMath.clampIndex(target, count, loop)
-        goal = t
+        val t = goal.aim(target)
         position.animateTo(t.toFloat(), motion.tween(durationMs, EaseOutCubic))
-        reported = WheelMath.wrap(t, count)
-        latestSettle(reported)
+        latestSettle(goal.value)
     }
 
     fun moveBy(steps: Int, durationMs: Int = 170) {
-        scope.launch { settleTo(goal + steps, durationMs) }
+        scope.launch { settleTo(goal.target + steps, durationMs) }
     }
 
     fun moveTo(target: Int) {
-        val from = WheelMath.wrap(goal, count)
-        val delta = if (loop) WheelMath.shortestDelta(from, target, count) else target - goal
+        val delta = goal.stepsTo(target)
         if (delta != 0) moveBy(delta, min(900, 260 + abs(delta) * 14))
     }
 
-    // Every new item under the centre: report it, pulse the number and tick.
+    // Every new item under the centre: report it live (never as the value), pulse the number and tick.
     LaunchedEffect(count, loop) {
         var last = indexAt(position.value)
         snapshotFlow { indexAt(position.value) }.collect { v ->
             if (v == last) return@collect
             last = v
-            reported = v
             latestChange(v)
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             if (!reduceMotion) {
@@ -174,9 +168,9 @@ fun WheelColumn(
         }
     }
 
-    // A value set from outside moves the wheel; our own reports are already there.
+    // [value] is a settled or outside value only: our own settle is already the goal, anything else moves us.
     LaunchedEffect(value) {
-        if (!dragging && value != reported) moveTo(value)
+        if (!dragging) moveTo(value)
     }
 
     // Composition follows the item under the centre only; the drum motion is read in the draw phase.
@@ -319,7 +313,8 @@ fun WheelColumn(
 
 /**
  * The 시간/분 wheel content (DESIGN.md "Wheel picker sheet"): title, quick chips, the two wheels, a live
- * line (the caller's [note] or the reason the value is invalid, which also disables 완료), 취소 / 완료.
+ * line (the caller's [note] for the numbers under the centre, or why they are invalid), 취소 / 완료.
+ * [state] holds settled values only, so 완료 and the chips act on where the wheels stop or are heading.
  * Enter commits when valid, Esc cancels, ↑/↓ on the sheet move the hours wheel.
  */
 @Composable
@@ -339,7 +334,11 @@ fun DurationWheel(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val confirm = { if (state.canConfirm) onConfirm(state.totalMinutes) }
-    val error = state.error
+    // The numbers under the centre while a wheel moves: the end line follows them, the state only takes settles.
+    var liveHours by remember { mutableIntStateOf(state.hours) }
+    var liveMinutes by remember { mutableIntStateOf(state.minutes) }
+    val live = state.copy(hours = liveHours, minutes = liveMinutes)
+    val error = live.error
     Column(
         modifier
             .focusRequester(focus)
@@ -372,7 +371,7 @@ fun DurationWheel(
                 unit = "시간",
                 format = { it.toString() },
                 valid = error == null,
-                onValueChange = { h -> onUpdate { it.withHours(h) } },
+                onValueChange = { liveHours = it },
                 onSettle = { h -> onUpdate { it.withHours(h).settled() } },
             )
             WheelColumn(
@@ -382,12 +381,12 @@ fun DurationWheel(
                 unit = "분",
                 format = { it.toString().padStart(2, '0') },
                 valid = error == null,
-                onValueChange = { m -> onUpdate { it.withMinutes(m) } },
+                onValueChange = { liveMinutes = it },
                 onSettle = { m -> onUpdate { it.withMinutes(m).settled() } },
             )
         }
         Text(
-            error ?: note(state.totalMinutes),
+            error ?: note(live.totalMinutes),
             style = t.rowSub,
             color = if (error != null) c.accentText else c.text2,
             textAlign = TextAlign.Center,
