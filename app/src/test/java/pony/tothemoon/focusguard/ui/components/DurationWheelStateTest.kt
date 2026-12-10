@@ -47,6 +47,7 @@ class DurationWheelStateTest {
         val zero = lock(0, 0)
         assertFalse(zero.canConfirm)
         assertEquals("0분은 정할 수 없어요 · 1분 이상", zero.error)
+        assertTrue(DurationWheelState(0, 0, minMinutes = 0, maxMinutes = 60).canConfirm)
     }
 
     @Test
@@ -126,6 +127,20 @@ class DurationWheelStateTest {
         assertEquals(-2, WheelMath.tapSteps(-dyFor(2), r))
         // A tap past the drum's edge still lands on a real item.
         assertEquals(4, WheelMath.tapSteps(r * 5, r))
+    }
+
+    @Test
+    fun `이웃 숫자는 작아지고 가장자리로 갈수록 흐려진다`() {
+        assertEquals(1f, WheelMath.itemScale(0f), 1e-6f)
+        assertEquals(0.58f, WheelMath.itemScale(1f), 1e-6f) // 56 · 0.58 ≈ 33
+        assertEquals(0.58f, WheelMath.itemScale(-1f), 1e-6f)
+        assertEquals(0.79f, WheelMath.itemScale(0.5f), 1e-6f)
+        assertEquals(0.48f, WheelMath.itemScale(2f), 1e-6f)
+        assertEquals(0.43f, WheelMath.itemScale(3f), 1e-6f)
+        assertEquals(0.43f, WheelMath.itemScale(4f), 1e-6f)
+        assertEquals(1f, WheelMath.itemAlpha(0f), 1e-6f)
+        assertEquals(0.8861f, WheelMath.itemAlpha(1f), 1e-3f) // cos 22° ^ 1.6 = 0.92718 ^ 1.6
+        assertEquals(0f, WheelMath.itemAlpha(4.5f), 1e-6f) // 99°: behind the drum
     }
 
     @Test

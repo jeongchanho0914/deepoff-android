@@ -45,9 +45,12 @@ data class DurationWheelState(
 
     fun withMinutes(m: Int): DurationWheelState = copy(minutes = WheelMath.wrap(m, MINUTE_COUNT))
 
-    /** Where the wheels come to rest: past the maximum, the minutes go back to `max − hours·60`. */
+    /**
+     * Where the wheels come to rest: past the maximum, the minutes go back to `max − hours·60`. Only the last
+     * hour can pass the maximum ([withHours] stops at ⌊max/60⌋), so that is always 0…59.
+     */
     fun settled(): DurationWheelState =
-        if (totalMinutes > maxMinutes) copy(minutes = (maxMinutes - hours * 60).coerceIn(0, MINUTE_COUNT - 1)) else this
+        if (totalMinutes > maxMinutes) copy(minutes = maxMinutes - hours * 60) else this
 
     /** A quick chip moves both wheels to [minutes]. */
     fun chip(minutes: Int): DurationWheelState = withHours(minutes / 60).withMinutes(minutes % 60)

@@ -34,6 +34,10 @@ class TemporaryAllowReturnTest {
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_RINGING, null, null))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_IN_CALL))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_RINGTONE))
+        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_CALL_SCREENING))
+        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_CALL_REDIRECT))
+        // VoIP (MODE_IN_COMMUNICATION) is an app, not a phone call: the lock still covers it.
+        assertFalse(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_IN_COMMUNICATION))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_IDLE, null, MODE_IN_CALL))
         assertFalse(restore(foreground = LAUNCHER, isHomeLauncher = true, callInProgress = true))
         assertFalse(restore(foreground = OTHER_APP, allowed = false, callInProgress = true))
@@ -109,6 +113,9 @@ class TemporaryAllowReturnTest {
         const val MODE_NORMAL = 0
         const val MODE_RINGTONE = 1
         const val MODE_IN_CALL = 2
+        const val MODE_IN_COMMUNICATION = 3
+        const val MODE_CALL_SCREENING = 4
+        const val MODE_CALL_REDIRECT = 5
         const val LAUNCHER = "com.google.android.apps.nexuslauncher"
         const val OTHER_APP = "com.instagram.android"
     }
