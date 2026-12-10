@@ -35,6 +35,8 @@ class DurationWheelStateTest {
         assertEquals(24, settled.hours)
         assertEquals(0, settled.minutes)
         assertEquals(1440, settled.totalMinutes)
+        // Generally the minutes settle to max − hours·60: with a 1시간 30분 maximum, 1:45 settles to 1:30.
+        assertEquals(30, DurationWheelState(1, 45, minMinutes = 1, maxMinutes = 90).settled().minutes)
         // Within the range nothing moves.
         assertEquals(lock(23, 59), lock(23, 59).settled())
         // The hours wheel itself stops at 24.
