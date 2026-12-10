@@ -1,7 +1,6 @@
 package pony.tothemoon.focusguard.ui.screens.model
 
 import java.time.LocalTime
-import java.time.temporal.ChronoUnit
 
 /** Small Korean text helpers shared by the screens (pure, JVM-testable). */
 object KoreanText {
@@ -13,8 +12,7 @@ object KoreanText {
     }
 
     /** The end of a [minutes]-long span starting at [now]: "오후 9:40", or "내일 오후 1:58" past midnight. */
-    fun endAt(now: LocalTime, minutes: Int): String =
-        endAfter(now.truncatedTo(ChronoUnit.MINUTES), minutes * 60L)
+    fun endAt(now: LocalTime, minutes: Int): String = endAfter(now, minutes * 60L)
 
     /** The end of a running lock with [seconds] left at [now] (lock screen, home card), "내일" past midnight. */
     fun endAfter(now: LocalTime, seconds: Long): String {
