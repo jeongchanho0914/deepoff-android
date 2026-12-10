@@ -3,6 +3,7 @@ package pony.tothemoon.core.safety
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pony.tothemoon.feature.timer.service.AllowedAppSessionTracker
 
 /** docs/specs/wheel-dialer.feature — 긴급전화·전화·알람을 쓴 뒤 잠금이 바로 돌아와요. */
 class TemporaryAllowReturnTest {
@@ -67,6 +68,26 @@ class TemporaryAllowReturnTest {
         // The lock came back (overlay visible) or a new package: ask again.
         assertTrue(LockStabilitySafety.shouldRequestTemporaryOverlayAllow(true, allowed, "com.android.phone"))
         assertTrue(LockStabilitySafety.shouldRequestTemporaryOverlayAllow(false, allowed, "com.android.incallui"))
+    }
+
+    @Test
+    fun `전화 버튼으로 다이얼러가 뜨는 동안 잠깐 보이는 홈 화면은 잠금을 되돌리지 않는다`() {
+        val tracker = AllowedAppSessionTracker
+        tracker.reset()
+        try {
+            tracker.startLaunchGrace("com.google.android.dialer", nowMs = 1_000L)
+            assertTrue(tracker.isTransitionFrameAllowed(LAUNCHER, nowMs = 1_500L))
+            assertTrue(tracker.isTransitionFrameAllowed("com.google.android.dialer", nowMs = 1_500L))
+            // Another app is never a transition frame, even inside the grace.
+            assertFalse(tracker.isTransitionFrameAllowed("com.google.android.youtube", nowMs = 1_500L))
+            // No allowed-app session: the dialer cannot hand over to a further app.
+            assertFalse(tracker.isCurrentlyAllowedPackage("com.google.android.dialer"))
+            assertTrue(tracker.state is AllowedAppSessionTracker.State.LOCKED)
+            // After the grace a launcher is HOME again.
+            assertFalse(tracker.isTransitionFrameAllowed(LAUNCHER, nowMs = 1_000L + AllowedAppSessionTracker.LAUNCH_GRACE_MS))
+        } finally {
+            tracker.reset()
+        }
     }
 
     @Test
