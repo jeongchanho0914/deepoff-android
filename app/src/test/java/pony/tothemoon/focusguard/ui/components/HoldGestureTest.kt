@@ -56,6 +56,11 @@ class HoldGestureTest {
             assertEquals(0f, g.progress(2_600L))
         }
         assertEquals(Phase.CANCELED, HoldGesture(1_200L, slop).press(1_000L, w + slop + 1f, 28f, w, h))
+        // The pointer vanished (cancelled by the system): no hold, whatever the time.
+        val lost = pressed(1_200L)
+        assertEquals(Phase.CANCELED, lost.cancel())
+        assertEquals(Phase.CANCELED, lost.release(9_000L))
+        assertEquals(Phase.DONE, pressed(1_200L).apply { frame(2_200L) }.cancel())
     }
 
     @Test

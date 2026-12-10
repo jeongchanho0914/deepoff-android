@@ -42,6 +42,14 @@ class AppBlockScreenTest {
     }
 
     @Test
+    fun `앱이 다시 만들어지거나 최근 앱에서 열리면 지난 차단 화면을 다시 띄우지 않는다`() {
+        assertEquals(true, AppBlockScreen.showFromLaunch(restored = false, launchedFromHistory = false))
+        assertEquals(false, AppBlockScreen.showFromLaunch(restored = true, launchedFromHistory = false))
+        assertEquals(false, AppBlockScreen.showFromLaunch(restored = false, launchedFromHistory = true))
+        assertEquals(false, AppBlockScreen.showFromLaunch(restored = true, launchedFromHistory = true))
+    }
+
+    @Test
     fun `앱 잠금 차단 화면은 잠금이 끝나는 시각을 보여준다`() {
         val today = AppBlockScreen.endLine(nowMs = ms(16, 30), endMs = ms(16, 41), zone = kst)
         assertEquals("오후 4:41에 잠금이 끝나요", today)

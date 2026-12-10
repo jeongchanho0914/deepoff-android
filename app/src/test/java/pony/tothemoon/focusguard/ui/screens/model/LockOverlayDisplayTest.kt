@@ -66,6 +66,8 @@ class LockOverlayDisplayTest {
         )
         assertEquals("오후 4:41에 잠금이 끝나요", w.line)
         assertEquals("11:00", w.clock)
+        // The bar empties with the clock it sits under: 11 of the 30 wait minutes.
+        assertEquals(11f / 30f, w.fill, 1e-6f)
         assertEquals("계속 집중하기", w.action)
         assertEquals(false, w.ready)
         // Past midnight the end clock keeps its 내일.
@@ -83,6 +85,7 @@ class LockOverlayDisplayTest {
         val w = LockOverlayDisplay.waitScreen(waiting, waitMinutes = 30, lockRemainingMs = 2 * 3_600_000L, lockEndClock = "오후 6:30")
         assertEquals("30분이 지나면 풀려요", w.line)
         assertEquals("29:40", w.clock)
+        assertEquals((29 * 60 + 40) / 1800f, w.fill, 1e-6f)
         // Both end together: the wait is what the person is waiting for.
         val tie = LockOverlayDisplay.waitScreen(waiting, waitMinutes = 30, lockRemainingMs = waiting.remainingMs, lockEndClock = "오후 4:41")
         assertEquals("30분이 지나면 풀려요", tie.line)
@@ -90,6 +93,7 @@ class LockOverlayDisplayTest {
         val ready = LockOverlayDisplay.waitScreen(EmergencyUnlockState.Ready, waitMinutes = 30, lockRemainingMs = 60_000L, lockEndClock = "오후 4:41")
         assertEquals("기다림이 끝났어요", ready.line)
         assertEquals("0:00", ready.clock)
+        assertEquals(0f, ready.fill)
         // No end clock (unknown): keep the wait copy rather than print a blank time.
         val noClock = LockOverlayDisplay.waitScreen(waiting, waitMinutes = 30, lockRemainingMs = 60_000L, lockEndClock = null)
         assertEquals("30분이 지나면 풀려요", noClock.line)
