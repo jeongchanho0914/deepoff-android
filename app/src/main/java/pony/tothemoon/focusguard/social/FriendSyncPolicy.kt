@@ -35,14 +35,36 @@ internal fun rankFriends(entries: List<FriendLeaderboardEntry>): List<FriendLead
             .thenBy { it.nickname },
     )
 
-/** Red stub: no end time. */
-internal fun lockEndsAtMs(active: TimerInfo?, nowWallMs: Long, nowElapsedMs: Long, bootCount: Int): Long = 0L
+/**
+ * Wall-clock time at which the running lock ends, 0 without one. It adds the time left (measured on the
+ * monotonic clock within a boot) to now, so moving the phone's clock does not stretch or shrink the lock.
+ */
+internal fun lockEndsAtMs(active: TimerInfo?, nowWallMs: Long, nowElapsedMs: Long, bootCount: Int): Long {
+    val left = active?.remainingMillis(nowWallMs, nowElapsedMs, bootCount) ?: 0L
+    return if (left > 0L) nowWallMs + left else 0L
+}
 
-/** Red stub: the server row is shown as it is. */
+/**
+ * My own row shows this phone's focus numbers, not the server's: without friends nothing is uploaded, so the
+ * stored row is empty or old.
+ */
 internal fun withMyLocalFocus(
     entries: List<FriendLeaderboardEntry>,
     todayMinutes: Int,
     weekMinutes: Int,
     streakDays: Int,
     isFocusing: Boolean,
-): List<FriendLeaderboardEntry> = entries
+): List<FriendLeaderboardEntry> = rankFriends(
+    entries.map {
+        if (!it.isMe) {
+            it
+        } else {
+            it.copy(
+                todayFocusMinutes = todayMinutes,
+                weekFocusMinutes = weekMinutes,
+                streakDays = streakDays,
+                isFocusingNow = isFocusing,
+            )
+        }
+    },
+)

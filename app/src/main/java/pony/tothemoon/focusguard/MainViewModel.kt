@@ -6,6 +6,7 @@ import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -54,11 +55,14 @@ import pony.tothemoon.feature.setting.AdminReceiver
 import pony.tothemoon.feature.timer.service.LockAccessibilityService
 import pony.tothemoon.feature.timer.service.LockController
 import pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
+import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.focusguard.auth.AuthRepository
 import pony.tothemoon.focusguard.auth.AuthUser
 import pony.tothemoon.focusguard.auth.EmailNotVerifiedException
 import pony.tothemoon.focusguard.data.RemoteControlRepository
 import pony.tothemoon.focusguard.data.RemoteControlState
+import pony.tothemoon.focusguard.social.lockEndsAtMs
+import pony.tothemoon.focusguard.social.withMyLocalFocus
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 import pony.tothemoon.focusguard.social.LeaderboardRepository
@@ -413,11 +417,14 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    private fun weekFocusMinutes(state: MainUiState): Int =
+        (state.totalLockedMillis7Days / 60_000L).toInt().coerceAtLeast(state.todayFocusMinutes)
+
     private suspend fun syncFocusStatsInternal(user: AuthUser) {
         val snapshot = uiState.value
         val active = snapshot.activeTimer
         val todayMins = snapshot.todayFocusMinutes
-        val weekMins = (snapshot.totalLockedMillis7Days / 60_000L).toInt().coerceAtLeast(todayMins)
+        val weekMins = weekFocusMinutes(snapshot)
         val dailyFocus7d = if (snapshot.dailyFocusMinutes7Days.size == 7) {
             snapshot.dailyFocusMinutes7Days.map { it.second.coerceIn(0, 1440) }
         } else {
@@ -432,7 +439,12 @@ class MainViewModel @Inject constructor(
                 streakDays = snapshot.streakDays,
                 isFocusingNow = active != null,
                 focusStartEpochMs = active?.startWallTimeMs ?: 0L,
-                focusEndsAtEpochMs = active?.let { System.currentTimeMillis() + it.remainingMillis() } ?: 0L,
+                focusEndsAtEpochMs = lockEndsAtMs(
+                    active,
+                    System.currentTimeMillis(),
+                    SystemClock.elapsedRealtime(),
+                    BootSession.currentBootCount,
+                ),
                 dailyFocusMinutes = dailyFocus7d,
             )
         }
@@ -835,7 +847,14 @@ class MainViewModel @Inject constructor(
                 f to r
             }
             friendsRes.onSuccess { entries ->
-                _leaderboardEntries.value = entries
+                val local = uiState.value
+                _leaderboardEntries.value = withMyLocalFocus(
+                    entries,
+                    todayMinutes = local.todayFocusMinutes,
+                    weekMinutes = weekFocusMinutes(local),
+                    streakDays = local.streakDays,
+                    isFocusing = local.activeTimer != null,
+                )
             }.onFailure { err ->
                 _leaderboardStatus.value = err.message ?: "친구 목록을 불러오지 못했습니다."
             }
