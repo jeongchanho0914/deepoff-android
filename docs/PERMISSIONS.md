@@ -22,6 +22,8 @@
 | `VIBRATE` | 친구 알람 진동 | `FriendAlarmRingActivity` |
 | `WAKE_LOCK` | 라이브러리(WorkManager, Firebase)가 작업 중 CPU를 잠깐 깨워요. 앱 코드는 직접 쓰지 않아요 | 매니페스트 병합에도 들어와요 |
 
+위 표는 `android.permission.*`만 담았어요. 릴리스 APK에는 라이브러리가 넣는 권한이 셋 더 있어요: `com.google.android.providers.gsf.permission.READ_GSERVICES`(Google 로그인 라이브러리), `moe.shizuku.manager.permission.API_V23`(Shizuku를 쓰는 사용자만 허용), 앱 안에서만 쓰는 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`(AndroidX). (2026-12-10 `aapt2 dump permissions`로 확인)
+
 ## 뺀 권한
 - `CAMERA`: QR 스캔 화면이 없어서 뺐어요. `zxing-android-embedded` 의존성도 같이 지웠고, 카메라 `uses-feature`도 없어요. 라이브러리가 다시 넣지 못하게 매니페스트에 `tools:node="remove"`를 뒀어요.
 - `REORDER_TASKS`: `moveTaskToFront`를 쓰는 곳이 없어 뺐어요(`FLAG_ACTIVITY_REORDER_TO_FRONT`에는 필요 없어요). 역시 `tools:node="remove"`예요.
