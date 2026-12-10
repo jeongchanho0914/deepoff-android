@@ -83,8 +83,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import pony.tothemoon.focusguard.ui.screens.model.OnboardingTerms
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1511,7 +1514,8 @@ private fun OnboardingTermsAndStartStep(
             )
         }
 
-        // 이용 약관 및 DSM 학생 전용 배포 안내 카드
+        // 베타 이용 약관 카드 (공개 웹 배포: 데이터가 어디에 있는지와 문의처만 알려요)
+        val uriHandler = LocalUriHandler.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1522,22 +1526,35 @@ private fun OnboardingTermsAndStartStep(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "DeepOff 이용 약관 및 배포 안내",
+                text = OnboardingTerms.TITLE,
                 color = FocusColors.PureWhite,
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "대덕소프트웨어마이스터고등학교 학생 전용 베타",
+                text = OnboardingTerms.SUBTITLE,
                 color = FocusColors.AccentBlue,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            OnboardingTerms.POINTS.forEach { point ->
+                Text(
+                    text = "· $point",
+                    color = FocusColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.5.sp,
+                )
+            }
             Text(
-                text = "⚠️ 본 앱은 상업적 소프트웨어를 Rea를 통해 대덕소프트웨어마이스터고등학교 학생 제공 목적으로 무료 배포하는 베타 버전입니다.\n\n외부 배포는 불가하며, 무단 외부 배포 시 제재 조치가 있을 수 있습니다.",
-                color = FocusColors.TextSecondary,
+                text = OnboardingTerms.CONTACT.removePrefix("https://"),
+                color = FocusColors.AccentBlue,
                 fontSize = 12.5.sp,
-                lineHeight = 18.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { runCatching { uriHandler.openUri(OnboardingTerms.CONTACT) } }
+                    .padding(vertical = 4.dp),
             )
 
             // 동의 체크박스 영역
@@ -1580,7 +1597,7 @@ private fun OnboardingTermsAndStartStep(
                     }
                 }
                 Text(
-                    text = "위 이용 약관 및 외부 배포 금지 안내에 동의합니다 (필수)",
+                    text = OnboardingTerms.CONSENT,
                     color = FocusColors.PureWhite,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,

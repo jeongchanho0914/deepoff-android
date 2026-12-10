@@ -248,7 +248,8 @@ private fun ActiveLockHero(timer: TimerInfo, onOpen: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(top = 26.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Text("${KoreanText.endAfter(LocalTime.now(), left / 1000)}에 끝나요", style = DeepOff.type.body, color = DeepOff.colors.text2, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        val endClock = System.currentTimeMillis().let { nowMs -> KoreanText.lockEnd(nowMs, timer.remainingMillis(nowWallMs = nowMs), java.time.ZoneId.systemDefault()) }
+        Text("${endClock}에 끝나요", style = DeepOff.type.body, color = DeepOff.colors.text2, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         ProgressLine(1f - left.toFloat() / total, Modifier.padding(top = 18.dp, start = 40.dp, end = 40.dp))
         GlassButton("계속", onOpen, Modifier.fillMaxWidth().padding(top = 26.dp))
     }

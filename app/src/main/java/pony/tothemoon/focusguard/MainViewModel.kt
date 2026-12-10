@@ -1571,7 +1571,13 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun startImmediateLock(minutes: Int, lockType: LockType, selectedPackages: Set<String>) {
+    /** [start]: the instant the confirm sheet's hold completed, so the lock ends when the sheet said. */
+    fun startImmediateLock(
+        minutes: Int,
+        lockType: LockType,
+        selectedPackages: Set<String>,
+        start: pony.tothemoon.focusguard.ui.screens.model.LockStart? = null,
+    ) {
         if (minutes <= 0) return
         viewModelScope.launch {
             val dangerMode = appSettingPreference.settingsFlow.first().dangerModeEnabled
@@ -1589,6 +1595,8 @@ class MainViewModel @Inject constructor(
                 lockTrigger = LockTrigger.IMMEDIATE,
                 blockedApps = blocked,
                 durationMs = clampedMinutes * 60_000L,
+                startWallTimeMs = start?.wallMs ?: System.currentTimeMillis(),
+                startElapsedRealtimeMs = start?.elapsedRealtimeMs ?: android.os.SystemClock.elapsedRealtime(),
             )
             lockController.startLock(timer)
             currentUser.value?.let { syncFocusStatsInternal(it) }

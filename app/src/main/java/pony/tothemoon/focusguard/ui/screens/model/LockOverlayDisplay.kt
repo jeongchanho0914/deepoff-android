@@ -14,7 +14,8 @@ sealed interface EmergencyControl {
 /** Always reachable from the lock and wait screens, whatever the settings (DESIGN.md §7). */
 enum class AlwaysOpen(val label: String) { EMERGENCY_CALL("긴급전화"), PHONE("전화"), ALARM("알람") }
 
-data class WaitScreenModel(val clock: String, val line: String, val chip: String, val ready: Boolean, val action: String)
+/** [fill]: the bar under the clock, 1 → 0 as the countdown it shows runs out (out of the whole wait). */
+data class WaitScreenModel(val clock: String, val line: String, val chip: String, val ready: Boolean, val action: String, val fill: Float)
 
 object LockOverlayDisplay {
     fun control(settings: EmergencyUnlockSettings): EmergencyControl =
@@ -27,12 +28,28 @@ object LockOverlayDisplay {
     @Suppress("UNUSED_PARAMETER")
     fun alwaysOpen(settings: EmergencyUnlockSettings, waiting: Boolean): List<AlwaysOpen> = AlwaysOpen.entries.toList()
 
-    fun waitScreen(state: EmergencyUnlockState, waitMinutes: Int): WaitScreenModel {
+    /**
+     * The emergency wait. When the lock itself ends before the wait ([lockRemainingMs] shorter), the screen
+     * says when the lock ends ("오후 4:41에 잠금이 끝나요", [lockEndClock]) and counts down to that instead.
+     */
+    fun waitScreen(
+        state: EmergencyUnlockState,
+        waitMinutes: Int,
+        lockRemainingMs: Long? = null,
+        lockEndClock: String? = null,
+    ): WaitScreenModel {
         val ready = state == EmergencyUnlockState.Ready
         val remaining = (state as? EmergencyUnlockState.Waiting)?.remainingMs ?: if (ready) 0L else waitMinutes * 60_000L
+        val lockFirst = !ready && lockRemainingMs != null && lockEndClock != null && lockRemainingMs < remaining
+        val shown = if (lockFirst) lockRemainingMs!! else remaining
         return WaitScreenModel(
-            clock = countdown(remaining),
-            line = if (ready) "기다림이 끝났어요" else "${formatDuration(waitMinutes)}이 지나면 풀려요",
+            fill = (shown.toFloat() / (waitMinutes * 60_000L).coerceAtLeast(1L)).coerceIn(0f, 1f),
+            clock = countdown(shown),
+            line = when {
+                ready -> "기다림이 끝났어요"
+                lockFirst -> "${lockEndClock}에 잠금이 끝나요"
+                else -> "${formatDuration(waitMinutes)}이 지나면 풀려요"
+            },
             chip = formatDuration(waitMinutes),
             ready = ready,
             action = if (ready) "지금 풀기" else "계속 집중하기",

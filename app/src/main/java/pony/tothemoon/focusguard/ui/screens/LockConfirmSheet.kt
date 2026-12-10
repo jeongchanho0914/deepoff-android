@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import pony.tothemoon.focusguard.ui.components.character.Character
 import pony.tothemoon.focusguard.ui.screens.model.LockConfirmSheetModel
+import pony.tothemoon.focusguard.ui.screens.model.LockStart
 import pony.tothemoon.focusguard.ui.theme.DeepOff
 import pony.tothemoon.focusguard.ui.theme.DeepOffShapes
 import pony.tothemoon.focusguard.ui.theme.glass
@@ -73,7 +74,8 @@ fun LockConfirmSheet(
     lockedApps: List<SheetApp>,
     openApps: List<SheetApp>,
     onDismiss: () -> Unit,
-    onConfirmed: (skipNextTime: Boolean) -> Unit,
+    onHeld: (LockStart) -> Unit,
+    onConfirmed: (skipNextTime: Boolean, start: LockStart) -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -85,7 +87,7 @@ fun LockConfirmSheet(
         shape = DeepOffShapes.Sheet,
         dragHandle = null,
     ) {
-        LockConfirmContent(model, characterVariant, lockedApps, openApps, onDismiss, onConfirmed)
+        LockConfirmContent(model, characterVariant, lockedApps, openApps, onDismiss, onHeld, onConfirmed)
     }
 }
 
@@ -96,16 +98,19 @@ fun LockConfirmContent(
     lockedApps: List<SheetApp>,
     openApps: List<SheetApp>,
     onDismiss: () -> Unit,
-    onConfirmed: (skipNextTime: Boolean) -> Unit,
+    onHeld: (LockStart) -> Unit,
+    onConfirmed: (skipNextTime: Boolean, start: LockStart) -> Unit,
 ) {
     val c = DeepOff.colors
     var skip by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf(false) }
-    var done by remember { mutableStateOf(false) }
-    LaunchedEffect(done) {
-        if (done) {
+    // The instant the hold completed: the sheet shows its end time, and the lock starts from it.
+    var start by remember { mutableStateOf<LockStart?>(null) }
+    val done = start != null
+    LaunchedEffect(start) {
+        start?.let {
             delay(260)
-            onConfirmed(skip)
+            onConfirmed(skip, it)
         }
     }
     Box(
@@ -195,7 +200,11 @@ fun LockConfirmContent(
                     doneLabel = "잠갔어요",
                     look = HoldLook.CONFIRM,
                     onHoldChange = { holding = it },
-                    onComplete = { done = true },
+                    onComplete = {
+                        val at = LockStart(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
+                        start = at
+                        onHeld(at)
+                    },
                     modifier = Modifier.weight(2f),
                 )
             }

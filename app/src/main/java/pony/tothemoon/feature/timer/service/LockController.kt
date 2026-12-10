@@ -221,7 +221,8 @@ class LockController @Inject constructor(
         DeepOffWidgetProvider.updateAllWidgets(context)
     }
 
-    fun bringAppToFront(reasonMessage: String? = null) {
+    /** [blockedPackage]: app lock sent this app back; MainActivity shows the app-lock block screen for it. */
+    fun bringAppToFront(reasonMessage: String? = null, blockedPackage: String? = null) {
         val isInteractive = runCatching {
             (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
         }.getOrDefault(false)
@@ -231,6 +232,9 @@ class LockController @Inject constructor(
             if (reasonMessage != null) {
                 putExtra(EXTRA_BLOCK_REASON, reasonMessage)
             }
+            if (blockedPackage != null) {
+                putExtra(EXTRA_BLOCKED_PACKAGE, blockedPackage)
+            }
         }
         runCatching { context.startActivity(intent) }
     }
@@ -238,5 +242,6 @@ class LockController @Inject constructor(
     companion object {
         private const val TAG = "LockController"
         const val EXTRA_BLOCK_REASON = "extra_block_reason"
+        const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
     }
 }

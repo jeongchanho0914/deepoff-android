@@ -7,13 +7,13 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -66,7 +66,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.withFrameMillis
+import android.os.SystemClock
+import pony.tothemoon.focusguard.ui.components.HoldGesture
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -388,6 +392,7 @@ fun HoldButton(
     fun finish() {
         if (done) return
         done = true
+        scope.launch { progress.snapTo(1f) }
         holding = false
         holdChange(false)
         view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
@@ -411,26 +416,53 @@ fun HoldButton(
                 onLongClick(label = label) { finish(); true }
             }
             .pointerInput(holdMs) {
-                detectTapGestures(
-                    onPress = {
-                        if (done) return@detectTapGestures
-                        holding = true
-                        holdChange(true)
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        val job: Job = scope.launch {
-                            val left = ((1f - progress.value) * holdMs).toInt().coerceAtLeast(1)
-                            progress.animateTo(1f, tween(left, easing = LinearEasing))
-                            finish()
+                // Our own loop instead of detectTapGestures: it consumes every move, so the sheet's drag
+                // never takes the press over, and the time comes from the events (see HoldGesture).
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (done) return@awaitEachGesture
+                    down.consume()
+                    val gesture = HoldGesture(holdMs, viewConfiguration.touchSlop)
+                    gesture.press(down.uptimeMillis, down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat())
+                    holding = true
+                    holdChange(true)
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    val ticker: Job = scope.launch {
+                        progress.snapTo(0f)
+                        while (gesture.phase == HoldGesture.Phase.HOLDING) {
+                            withFrameMillis { }
+                            val now = SystemClock.uptimeMillis()
+                            gesture.frame(now)
+                            progress.snapTo(gesture.progress(now))
                         }
-                        tryAwaitRelease()
-                        if (!done) {
-                            job.cancel()
-                            holding = false
-                            holdChange(false)
-                            scope.launch { progress.animateTo(0f, tween(260)) }
+                        if (gesture.phase == HoldGesture.Phase.DONE) finish()
+                    }
+                    try {
+                        while (gesture.phase == HoldGesture.Phase.HOLDING) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            when {
+                                change == null -> gesture.cancel()
+                                change.changedToUpIgnoreConsumed() -> gesture.release(change.uptimeMillis)
+                                else -> gesture.move(change.uptimeMillis, change.position.x, change.position.y)
+                            }
+                            change?.consume()
                         }
-                    },
-                )
+                    } finally {
+                        // Also when the pointer coroutine itself is reset mid-hold: a lost press never completes.
+                        gesture.cancel()
+                        when {
+                            gesture.phase == HoldGesture.Phase.DONE -> finish()
+                            !done -> {
+                                ticker.cancel()
+                                holding = false
+                                holdChange(false)
+                                scope.launch { progress.animateTo(0f, tween(260)) }
+                            }
+                            else -> ticker.cancel()
+                        }
+                    }
+                }
             },
         contentAlignment = Alignment.Center,
     ) {

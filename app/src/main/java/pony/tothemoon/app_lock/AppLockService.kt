@@ -182,7 +182,7 @@ class AppLockService : Service() {
                     }
                     if (nowUptime - lastFallbackBringToFrontAtMs >= 800L) {
                         lastFallbackBringToFrontAtMs = nowUptime
-                        lockController.bringAppToFront("앱 잠금 중입니다: $topPackage")
+                        lockController.bringAppToFront(blockedPackage = topPackage)
                     }
                 }
                 delay(

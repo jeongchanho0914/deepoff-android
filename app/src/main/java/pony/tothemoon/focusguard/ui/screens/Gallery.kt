@@ -43,13 +43,23 @@ data class DebugLaunch(
     companion object {
         const val EXTRA_SCREEN = "gallery_screen"
 
+        /**
+         * The mood stage 0..4 from `--ei stage 3` or `--es stage 3` (the other extras are strings, so the
+         * string form is the easy one to type; reading it as an int gave 0, 평온, whatever was asked).
+         */
+        fun stageOf(raw: Any?): Int? = when (raw) {
+            is Int -> raw
+            is String -> raw.trim().toIntOrNull()
+            else -> null
+        }?.coerceIn(0, 4)
+
         fun from(intent: Intent?): DebugLaunch? {
             val i = intent ?: return null
             if (!i.hasExtra("screen") && !i.hasExtra("palette") && !i.hasExtra("mode") && !i.hasExtra("sample")) return null
             return DebugLaunch(
                 screen = i.getStringExtra("screen"),
                 card = pony.tothemoon.focusguard.ui.screens.model.HomeCards.fromKey(i.getStringExtra("card")),
-                stage = if (i.hasExtra("stage")) i.getIntExtra("stage", 0).coerceIn(0, 4) else null,
+                stage = stageOf(@Suppress("DEPRECATION") i.extras?.get("stage")),
                 sample = i.getBooleanExtra("sample", false),
                 palette = PaletteId.fromKey(i.getStringExtra("palette")),
                 mode = ThemeMode.fromKey(i.getStringExtra("mode")),

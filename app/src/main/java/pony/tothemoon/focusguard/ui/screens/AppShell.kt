@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,6 +70,8 @@ import pony.tothemoon.focusguard.ui.theme.GlassBackdrop
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.delay
+import pony.tothemoon.focusguard.ui.screens.model.LockStart
 
 /** Screens above the five tabs. */
 enum class SubRoute { PROFILE, GOALS, ALARMS, ALARM_SEND, STATS, ADVANCED, BLOCK_MORE }
@@ -135,6 +138,11 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         mutableStateOf(if (debug?.screen == "confirm" || debug?.screen == "confirm-off") LockChoice(60, false, LockScope.WHOLE_PHONE) else null)
     }
     val emergency = if (debug?.screen == "confirm-off" || debug?.screen == "lock-off") EmergencyUnlockSettings(enabled = false, waitMinutes = emergencyStored.waitMinutes) else emergencyStored
+    // The confirm sheet's "now": re-read on every minute while it is open, on every resume (the minute
+    // ticks pause while the device sleeps), and set to the hold's instant at the end.
+    var sheetNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var sheetHeld by remember { mutableStateOf(false) }
+    var sheetResumes by remember { mutableIntStateOf(0) }
     var permTick by remember { mutableIntStateOf(0) }
     var alarmTick by remember { mutableIntStateOf(0) }
 
@@ -146,6 +154,7 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         screens.refreshUsage()
         permTick++
         alarmTick++
+        sheetResumes++
         onPauseOrDispose { }
     }
     BackHandler(enabled = routes.isNotEmpty()) { routes.removeAt(routes.lastIndex) }
@@ -189,14 +198,18 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         }.filter { it > nowMs }.minOrNull()?.let { ScheduleText.nextLabel(it, nowMs, zone) }
     }
 
-    fun startLock(choice: LockChoice) {
+    fun startLock(choice: LockChoice, start: LockStart? = null) {
         val apps = choice.scope == LockScope.APPS_ONLY
-        main.startImmediateLock(choice.minutes, if (apps) LockType.APP_LOCK else LockType.PHONE_LOCK, if (apps) lockApps else emptySet())
+        main.startImmediateLock(choice.minutes, if (apps) LockType.APP_LOCK else LockType.PHONE_LOCK, if (apps) lockApps else emptySet(), start)
     }
     fun requestLock(choice: LockChoice) {
         when {
             choice.scope == LockScope.APPS_ONLY && lockApps.isEmpty() -> pickingLockApps = true
-            LockConfirmPolicy.shouldAsk(emergency.enabled, confirmBeforeLock) -> pendingLock = choice
+            LockConfirmPolicy.shouldAsk(emergency.enabled, confirmBeforeLock) -> {
+                sheetNowMs = System.currentTimeMillis()
+                sheetHeld = false
+                pendingLock = choice
+            }
             else -> startLock(choice)
         }
     }
@@ -321,18 +334,25 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         }
     }
 
+    LaunchedEffect(pendingLock, sheetResumes) {
+        while (pendingLock != null && !sheetHeld) {
+            sheetNowMs = System.currentTimeMillis()
+            delay(LockConfirmPolicy.nextTickDelayMs(sheetNowMs))
+        }
+    }
     pendingLock?.let { choice ->
         val apps = choice.scope == LockScope.APPS_ONLY
         LockConfirmSheet(
-            model = LockConfirmPolicy.sheet(choice.minutes, choice.scope, lockApps.size, LocalTime.now(), emergency),
+            model = LockConfirmPolicy.sheet(choice.minutes, choice.scope, lockApps.size, sheetNowMs, ZoneId.systemDefault(), emergency),
             characterVariant = character.ordinal,
             lockedApps = if (apps) lockApps.map { SheetApp(it, appLabel(it)) } else emptyList(),
             openApps = state.settings.allowedApps.map { SheetApp(it, appLabel(it)) },
             onDismiss = { pendingLock = null },
-            onConfirmed = { skip ->
+            onHeld = { sheetHeld = true; sheetNowMs = it.wallMs },
+            onConfirmed = { skip, start ->
                 pendingLock = null
                 screens.afterConfirmedLock(skip)
-                startLock(choice)
+                startLock(choice, start)
             },
         )
     }
