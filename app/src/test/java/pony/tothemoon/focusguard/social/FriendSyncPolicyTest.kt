@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pony.tothemoon.core.model.TimerInfo
 
 /** docs/specs/privacy-perms.feature, section A: friends only, focus time and lock status only. */
 class FriendSyncPolicyTest {
@@ -130,5 +131,36 @@ class FriendSyncPolicyTest {
             ),
         ).map { it.nickname }
         assertEquals(listOf("d", "b", "a", "c"), ranked)
+    }
+
+    @Test
+    fun `잠금이 끝나는 시각은 지금에 남은 시간을 더한 값이다`() {
+        val lock = TimerInfo(
+            minutes = 60,
+            startWallTimeMs = 1_000_000L,
+            startElapsedRealtimeMs = 50_000L,
+            startBootCount = 4,
+        )
+        // 10 minutes later on the same boot: 50 minutes are left, whatever the wall clock was moved to.
+        val laterElapsed = 50_000L + 600_000L
+        assertEquals(9_000_000L + 3_000_000L, lockEndsAtMs(lock, nowWallMs = 9_000_000L, nowElapsedMs = laterElapsed, bootCount = 4))
+        // A finished lock and no lock have no end time.
+        assertEquals(0L, lockEndsAtMs(lock, nowWallMs = 9_000_000L, nowElapsedMs = 50_000L + 3_600_000L, bootCount = 4))
+        assertEquals(0L, lockEndsAtMs(null, nowWallMs = 9_000_000L, nowElapsedMs = 0L, bootCount = 4))
+    }
+
+    @Test
+    fun `친구 화면의 내 줄은 올리지 않아도 이 기기의 집중 시간을 보여 준다`() {
+        val server = listOf(
+            entry("friend", today = 50),
+            entry("me", today = 0).copy(isMe = true),
+        )
+        val shown = withMyLocalFocus(server, todayMinutes = 90, weekMinutes = 300, streakDays = 4, isFocusing = true)
+        // My row carries the local numbers and the order follows them; the friend's row is untouched.
+        assertEquals(listOf("me", "friend"), shown.map { it.nickname })
+        val me = shown.first()
+        assertEquals(listOf(90, 300, 4), listOf(me.todayFocusMinutes, me.weekFocusMinutes, me.streakDays))
+        assertTrue(me.isFocusingNow)
+        assertEquals(server.first(), shown.last())
     }
 }

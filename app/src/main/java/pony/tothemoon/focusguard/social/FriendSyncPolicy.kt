@@ -1,5 +1,7 @@
 package pony.tothemoon.focusguard.social
 
+import pony.tothemoon.core.model.TimerInfo
+
 /** What one sync attempt did. */
 internal enum class FriendSyncOutcome { UPLOADED, SKIPPED_NO_FRIENDS }
 
@@ -32,3 +34,15 @@ internal fun rankFriends(entries: List<FriendLeaderboardEntry>): List<FriendLead
             .thenByDescending { it.isFocusingNow }
             .thenBy { it.nickname },
     )
+
+/** Red stub: no end time. */
+internal fun lockEndsAtMs(active: TimerInfo?, nowWallMs: Long, nowElapsedMs: Long, bootCount: Int): Long = 0L
+
+/** Red stub: the server row is shown as it is. */
+internal fun withMyLocalFocus(
+    entries: List<FriendLeaderboardEntry>,
+    todayMinutes: Int,
+    weekMinutes: Int,
+    streakDays: Int,
+    isFocusing: Boolean,
+): List<FriendLeaderboardEntry> = entries
