@@ -137,7 +137,7 @@ fun GoalsScreen(
                 val used = (usage.perAppMs[pkg] ?: 0L) / 60_000L
                 val appGoal = g.perAppMinutes[pkg]
                 val over = appGoal != null && used > appGoal
-                val name = usage.appLabels[pkg] ?: pkg.substringAfterLast('.')
+                val name = usage.appLabels[pkg] ?: knownAppLabel(pkg)
                 ListRow(
                     title = name,
                     sub = "오늘 ${formatDuration(used.toInt())}" + if (over) " · ${formatDuration((used - appGoal!!).toInt())} 넘음" else "",
@@ -160,7 +160,7 @@ fun GoalsScreen(
     keypadApp?.let { pkg ->
         KeypadSheet(
             initialMinutes = g.perAppMinutes[pkg] ?: 30, onDismiss = { keypadApp = null },
-            onConfirm = { onApp(pkg, it); keypadApp = null }, title = "${usage.appLabels[pkg] ?: "앱"} 목표", minMinutes = 5, maxMinutes = 720,
+            onConfirm = { onApp(pkg, it); keypadApp = null }, title = "${usage.appLabels[pkg] ?: knownAppLabel(pkg)} 목표", minMinutes = 5, maxMinutes = 720,
             chips = listOf(15, 30, 60, 90), note = { "넘으면 캐릭터가 화내기 시작해요" },
         )
     }
@@ -333,7 +333,7 @@ fun AlarmSendScreen(
             )
             Text(content?.displayText() ?: "알람 내용을 써 주세요", style = DeepOff.type.h2, color = c.text, modifier = Modifier.padding(top = 4.dp))
         }
-        InfoBox("알람 내용과 시간만 보내요. 앱 이름이나 사용 시간은 보내지 않아요.")
+        InfoBox("알람 내용과 시간만 보내요. '지금' 알람은 친구의 DeepOff가 열려 있거나 잠금 화면일 때 바로 울리고, 아니면 친구 휴대폰이 다음에 깨어날 때 울려요.")
         if (result != null) Caption(result!!, center = true, modifier = Modifier.padding(top = 10.dp))
         PrimaryButton(
             if (sending) "보내는 중…" else "알람 보내기",

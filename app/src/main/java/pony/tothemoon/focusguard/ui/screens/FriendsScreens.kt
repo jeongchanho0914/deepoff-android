@@ -198,7 +198,7 @@ private fun FriendRow(e: FriendLeaderboardEntry, top: Int, onAlarm: () -> Unit, 
                 Box(Modifier.fillMaxWidth(e.todayFocusMinutes.toFloat() / top).height(6.dp).clip(DeepOffShapes.Pill).background(if (e.isMe) c.accent else c.text))
             }
         }
-        Text(formatDuration(e.todayFocusMinutes), style = DeepOff.type.value, color = c.text, modifier = Modifier.padding(start = 12.dp).width(68.dp), textAlign = TextAlign.End)
+        Text(formatDuration(e.todayFocusMinutes), style = DeepOff.type.value, color = c.text, modifier = Modifier.padding(start = 12.dp), textAlign = TextAlign.End, maxLines = 1, softWrap = false)
         if (!e.isMe) {
             Spacer(Modifier.width(8.dp))
             RoundGlassButton(Icons.Rounded.AlarmAdd, "${e.nickname}에게 알람 보내기", onAlarm, size = 40.dp)

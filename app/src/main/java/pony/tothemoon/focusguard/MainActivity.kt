@@ -92,7 +92,6 @@ import pony.tothemoon.focusguard.ui.theme.ThemeMode
 import pony.tothemoon.focusguard.ui.theme.ThemeSettings
 import pony.tothemoon.core.datastore.AppSettingPreference
 import javax.inject.Inject
-import pony.tothemoon.focusguard.ui.FriendsLeaderboardScreen
 import pony.tothemoon.focusguard.ui.ImmediateLockTab
 import pony.tothemoon.focusguard.ui.LiquidGlassBackdrop
 import pony.tothemoon.focusguard.ui.LiquidGlassCard

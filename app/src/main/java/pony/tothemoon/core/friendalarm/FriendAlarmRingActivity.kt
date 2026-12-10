@@ -1,5 +1,25 @@
 package pony.tothemoon.core.friendalarm
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.onClick
+import pony.tothemoon.core.datastore.AppSettingPreference
+import pony.tothemoon.focusguard.ui.components.GlassButton
+import pony.tothemoon.focusguard.ui.components.PrimaryButton
+import pony.tothemoon.focusguard.ui.components.character.Character
+import pony.tothemoon.focusguard.ui.screens.Caption
+import pony.tothemoon.focusguard.ui.screens.InfoChip
+import pony.tothemoon.focusguard.ui.theme.DeepOff
+import pony.tothemoon.focusguard.ui.theme.DeepOffShapes
+import pony.tothemoon.focusguard.ui.theme.GlassBackdrop
+import pony.tothemoon.focusguard.ui.theme.ThemeSettings
+import pony.tothemoon.focusguard.ui.theme.glass
+import pony.tothemoon.focusguard.ui.theme.glassStyle
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -101,7 +121,8 @@ class FriendAlarmRingActivity : ComponentActivity() {
         stepAsideLockOverlay()
         startSound()
         setContent {
-            FocusGuardProTheme(darkTheme = true) {
+            val theme by remember { AppSettingPreference(applicationContext).themeSettingsFlow }.collectAsState(initial = ThemeSettings())
+            FocusGuardProTheme(settings = theme) {
                 val id = queue.firstOrNull()
                 if (id == null) {
                     LaunchedEffect(Unit) { finish() }
@@ -240,8 +261,9 @@ class FriendAlarmRingActivity : ComponentActivity() {
     }
 }
 
+/** The ring itself; `internal` so the debug screen gallery can show it with a sample alarm. */
 @Composable
-private fun RingScreen(
+internal fun RingScreen(
     id: String,
     stored: StoredAlarm?,
     lockActive: Boolean,
@@ -251,7 +273,7 @@ private fun RingScreen(
     onReply: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val palette = DarkDeepOffPalette
+    val c = DeepOff.colors
     var dismissed by remember(id) { mutableStateOf(false) }
     var replied by remember(id) { mutableStateOf(false) }
     LaunchedEffect(id) { onShown() }
@@ -260,89 +282,64 @@ private fun RingScreen(
     val phrase = stored?.alarm?.content?.displayText() ?: "알람이 울려요"
     val time = remember(id) { SimpleDateFormat("a h:mm", Locale.KOREA).format(Date()) }
 
-    Box(Modifier.fillMaxSize().background(palette.canvas)) {
+    GlassBackdrop(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 28.dp, vertical = 24.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = if (lockActive) "집중 잠금 중" else "친구 알람",
-                    color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.pill(palette.surfaceElevated).padding(horizontal = 14.dp, vertical = 6.dp),
-                )
-                if (lockActive) {
-                    Text(
-                        "알람은 잠금 중에도 항상 울려요", color = palette.textSecondary, fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 8.dp), textAlign = TextAlign.Center,
-                    )
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                InfoChip(if (lockActive) "알람 · 집중 잠금 중" else "알람", large = true)
+                InfoChip(time, large = true)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val pulse = rememberInfiniteTransition(label = "pulse")
-                val scale by pulse.animateFloat(
-                    1f, 1.18f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "scale",
-                )
-                Box(contentAlignment = Alignment.Center) {
-                    if (!dismissed) {
+            Spacer(Modifier.weight(1f))
+            val pulse = rememberInfiniteTransition(label = "pulse")
+            val grow by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(1600)), label = "grow")
+            Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) {
+                if (!dismissed) {
+                    // Three rings travelling outwards (alarm-ring.html `.rings`).
+                    for (k in 0 until 3) {
+                        val t = (grow + k / 3f) % 1f
                         Box(
-                            Modifier.size(220.dp).scale(scale).alpha(0.35f)
-                                .border(2.dp, palette.accent, CircleShape),
+                            Modifier.size(170.dp).scale(1f + t * 0.62f).alpha((1f - t) * 0.55f)
+                                .border(2.dp, c.accent, CircleShape),
                         )
                     }
-                    CharacterAvatar(character, size = 180.dp, asleep = dismissed && replied)
                 }
-                Text(
-                    name, color = palette.textSecondary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 20.dp),
-                )
-                Text(
-                    phrase, color = palette.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
-                )
-                Text(time, color = palette.textSecondary, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+                Character(character.ordinal, size = 170.dp, live = true, sleeping = dismissed && replied, praise = dismissed && !replied)
             }
+            Text(
+                "${name}님이 보냈어요", style = DeepOff.type.body.copy(fontWeight = FontWeight.SemiBold), color = c.text2,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+            Text(
+                phrase, style = DeepOff.type.h1.copy(fontSize = 34.sp), color = c.text,
+                textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+            )
+            Text(time, style = DeepOff.type.timer.copy(fontSize = 56.sp), color = c.text, modifier = Modifier.padding(top = 10.dp))
+            if (lockActive) Caption("알람은 잠금 중에도 항상 울려요", center = true, modifier = Modifier.padding(top = 6.dp))
+            Spacer(Modifier.weight(1f))
             if (!dismissed) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    SwipeToDismiss(onDone = { dismissed = true; onDismiss() })
-                    Text(
-                        "5분 뒤 다시 알림", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.pill(palette.surfaceElevated).clickable(onClick = onSnooze)
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
-                    )
-                }
+                SwipeToDismiss(onDone = { dismissed = true; onDismiss() })
+                Box(
+                    Modifier.padding(top = 12.dp).fillMaxWidth().height(52.dp).clip(DeepOffShapes.Pill).clickable(onClick = onSnooze),
+                    contentAlignment = Alignment.Center,
+                ) { Text("5분 뒤 다시 알림", style = DeepOff.type.rowTitle, color = c.text) }
             } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!replied) {
-                        Text(
-                            "일어났어요", color = palette.onAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.pill(palette.accent)
-                                .clickable { replied = true; onReply() }
-                                .padding(horizontal = 32.dp, vertical = 16.dp),
-                        )
-                    } else {
-                        Text("답장을 보냈어요", color = palette.textSecondary, fontSize = 15.sp)
-                    }
-                    Text(
-                        if (lockActive) "잠금으로 돌아가기" else "닫기",
-                        color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.pill(palette.surfaceElevated).clickable(onClick = onClose)
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
-                    )
+                if (!replied) {
+                    PrimaryButton("일어났어요", { replied = true; onReply() }, Modifier.fillMaxWidth())
+                } else {
+                    Text("답장을 보냈어요", style = DeepOff.type.body, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
                 }
+                GlassButton(if (lockActive) "잠금으로 돌아가기" else "닫기", onClose, Modifier.fillMaxWidth().padding(top = 10.dp))
             }
         }
     }
 }
 
-private fun Modifier.pill(color: Color): Modifier =
-    this.then(Modifier.background(color, RoundedCornerShape(999.dp)))
-
 /** "길게 밀어서 끄기": drag the knob to the end; letting go early springs it back. */
 @Composable
 private fun SwipeToDismiss(onDone: () -> Unit) {
-    val palette = DarkDeepOffPalette
+    val c = DeepOff.colors
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val knob = 56.dp
@@ -354,8 +351,8 @@ private fun SwipeToDismiss(onDone: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().height(64.dp)
             .onSizeChanged { widthPx = it.width.toFloat() }
-            .background(palette.surfaceElevated, RoundedCornerShape(999.dp))
-            .semantics { contentDescription = "길게 밀어서 끄기" }
+            .glass(glassStyle(raised = true), DeepOffShapes.Pill)
+            .semantics { contentDescription = "길게 밀어서 끄기"; onClick(label = "끄기") { onDone(); true } }
             .pointerInput(maxTravel) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -369,13 +366,11 @@ private fun SwipeToDismiss(onDone: () -> Unit) {
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(
-            "길게 밀어서 끄기", color = palette.textSecondary, fontSize = 15.sp,
-            modifier = Modifier.align(Alignment.Center),
-        )
+        Text("길게 밀어서 끄기", style = DeepOff.type.body.copy(fontWeight = FontWeight.Medium), color = c.text2, modifier = Modifier.align(Alignment.Center))
         Box(
             Modifier.offset { IntOffset((offset.value + inset).roundToInt(), 0) }
-                .size(knob).background(palette.accent, CircleShape),
-        )
+                .size(knob).clip(CircleShape).background(c.accent),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = c.onAccent) }
     }
 }

@@ -156,7 +156,7 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
     val me = if (sample) GallerySample.me else MyProfile(myEntry?.nickname?.ifBlank { null } ?: username, username.ifBlank { friendCode }, characterId)
     val character = ProfileCharacter.fromId(me.characterId)
     val labels = remember(state.installedApps) { state.installedApps.associate { it.packageName to it.name } }
-    val appLabel: (String) -> String = { pkg -> labels[pkg] ?: usage.appLabels[pkg] ?: pkg.substringAfterLast('.') }
+    val appLabel: (String) -> String = { pkg -> labels[pkg] ?: usage.appLabels[pkg] ?: knownAppLabel(pkg) }
 
     val store = remember { FriendAlarmLocalStore(context) }
     val received: List<StoredAlarm> = if (sample) remember { GallerySample.received() } else remember(alarmTick) { store.activeAlarms().mapNotNull { store.alarm(it.id) } }
@@ -193,6 +193,14 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
             LockConfirmPolicy.shouldAsk(emergency.enabled, confirmBeforeLock) -> pendingLock = choice
             else -> startLock(choice)
         }
+    }
+
+    if (debug?.screen == "alarm-ring") {
+        pony.tothemoon.core.friendalarm.RingScreen(
+            id = "sample", stored = GallerySample.received().first(), lockActive = false,
+            onShown = {}, onDismiss = {}, onSnooze = {}, onReply = {}, onClose = {},
+        )
+        return
     }
 
     // ── Lock overlay previews (gallery only): the same composable the service shows.

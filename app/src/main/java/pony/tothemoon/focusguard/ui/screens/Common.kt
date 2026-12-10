@@ -429,3 +429,18 @@ fun BoxScope.Dot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
 fun FullHeightBox(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     Box(modifier.fillMaxHeight(), content = content)
 }
+
+/** Korean names for the apps the goals and block lists usually show, used when the app is not installed. */
+private val KNOWN_APPS = mapOf(
+    "com.google.android.youtube" to "유튜브",
+    "com.instagram.android" to "인스타그램",
+    "com.zhiliaoapp.musically" to "틱톡",
+    "com.ss.android.ugc.trill" to "틱톡",
+    "com.kakao.talk" to "카카오톡",
+    "com.nhn.android.search" to "네이버",
+    "com.facebook.katana" to "페이스북",
+    "com.twitter.android" to "X",
+    "com.netflix.mediaclient" to "넷플릭스",
+)
+
+fun knownAppLabel(packageName: String): String = KNOWN_APPS[packageName] ?: packageName.substringAfterLast('.')

@@ -27,7 +27,7 @@ import java.time.LocalDate
  * `adb shell am start` each (see docs/DESIGN_SYSTEM.md "Screen gallery"). Release builds ignore them.
  *
  *   --es screen home|week|schedule|blocks|blocks-apps|friends|settings|profile|goals|alarms|alarm-send|
- *               confirm|confirm-off|lock|lock-off|lock-wait|lock-ready
+ *               confirm|confirm-off|lock|lock-off|lock-wait|lock-ready|alarm-ring
  *   --es card use|rec|char|lock   --ei stage 0..4   --ez sample true
  *   --es palette vermillion|purple|blue   --es mode dark|light|system   --ei shape 1|2|3
  */
