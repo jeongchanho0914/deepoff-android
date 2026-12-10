@@ -32,6 +32,9 @@ object KoreanText {
         return (if (end.toLocalDate().isAfter(now.toLocalDate())) "내일 " else "") + clock(end.toLocalTime())
     }
 
+    /** A running lock's end: [remainingMs] read at [nowMs] (lock screen, home card). */
+    fun lockEnd(nowMs: Long, remainingMs: Long, zone: ZoneId): String = endAtMs(nowMs, nowMs + remainingMs, zone)
+
     private const val SECONDS_PER_DAY = 24 * 60 * 60
 
     /** True when the last syllable of [word] has a final consonant (받침); non-Hangul counts as none. */

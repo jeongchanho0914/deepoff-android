@@ -2,7 +2,9 @@ package pony.tothemoon.focusguard.ui.screens.model
 
 import pony.tothemoon.core.safety.EmergencyUnlockSettings
 import pony.tothemoon.focusguard.ui.components.formatDuration
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 
 enum class LockScope { WHOLE_PHONE, APPS_ONLY }
 
@@ -44,6 +46,26 @@ object LockConfirmPolicy {
         if (!emergencyEnabled) true else current
 
     fun scheduledTitle(name: String): String = "$name${KoreanText.objectParticle(name)} 지금 시작할까요?"
+
+    /**
+     * The sheet at the instant [nowMs]. The sheet re-reads the clock every minute ([nextTickDelayMs]) and once
+     * more when the hold completes, and the lock starts at that same instant, so its end matches the sheet.
+     */
+    fun sheet(
+        minutes: Int,
+        scope: LockScope,
+        appCount: Int,
+        nowMs: Long,
+        zone: ZoneId,
+        emergency: EmergencyUnlockSettings,
+        title: String? = null,
+    ): LockConfirmSheetModel =
+        sheet(minutes, scope, appCount, Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime(), emergency, title)
+
+    /** Milliseconds until the wall clock's next minute (1..60 000), when the sheet's end time can change. */
+    fun nextTickDelayMs(nowMs: Long): Long = MINUTE_MS - Math.floorMod(nowMs, MINUTE_MS)
+
+    private const val MINUTE_MS = 60_000L
 
     fun sheet(
         minutes: Int,

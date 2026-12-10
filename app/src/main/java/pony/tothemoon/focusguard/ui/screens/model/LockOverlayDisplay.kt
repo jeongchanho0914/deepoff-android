@@ -27,12 +27,26 @@ object LockOverlayDisplay {
     @Suppress("UNUSED_PARAMETER")
     fun alwaysOpen(settings: EmergencyUnlockSettings, waiting: Boolean): List<AlwaysOpen> = AlwaysOpen.entries.toList()
 
-    fun waitScreen(state: EmergencyUnlockState, waitMinutes: Int): WaitScreenModel {
+    /**
+     * The emergency wait. When the lock itself ends before the wait ([lockRemainingMs] shorter), the screen
+     * says when the lock ends ("오후 4:41에 잠금이 끝나요", [lockEndClock]) and counts down to that instead.
+     */
+    fun waitScreen(
+        state: EmergencyUnlockState,
+        waitMinutes: Int,
+        lockRemainingMs: Long? = null,
+        lockEndClock: String? = null,
+    ): WaitScreenModel {
         val ready = state == EmergencyUnlockState.Ready
         val remaining = (state as? EmergencyUnlockState.Waiting)?.remainingMs ?: if (ready) 0L else waitMinutes * 60_000L
+        val lockFirst = !ready && lockRemainingMs != null && lockEndClock != null && lockRemainingMs < remaining
         return WaitScreenModel(
-            clock = countdown(remaining),
-            line = if (ready) "기다림이 끝났어요" else "${formatDuration(waitMinutes)}이 지나면 풀려요",
+            clock = countdown(if (lockFirst) lockRemainingMs!! else remaining),
+            line = when {
+                ready -> "기다림이 끝났어요"
+                lockFirst -> "${lockEndClock}에 잠금이 끝나요"
+                else -> "${formatDuration(waitMinutes)}이 지나면 풀려요"
+            },
             chip = formatDuration(waitMinutes),
             ready = ready,
             action = if (ready) "지금 풀기" else "계속 집중하기",

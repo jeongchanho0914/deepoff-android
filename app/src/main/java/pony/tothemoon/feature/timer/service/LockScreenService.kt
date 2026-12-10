@@ -1320,7 +1320,10 @@ private fun DeepOffLockFace(
             characterVariant = face.characterVariant,
             remainingMs = remainingMs,
             totalMs = timer.durationMs,
-            endClock = pony.tothemoon.focusguard.ui.screens.model.KoreanText.endAfter(now, remainingMs / 1000L),
+            // From the timer at one instant: a 1 s-old remainingMs (or whole seconds) could read a minute early.
+            endClock = System.currentTimeMillis().let { nowMs ->
+                pony.tothemoon.focusguard.ui.screens.model.KoreanText.lockEnd(nowMs, timer.remainingMillis(nowWallMs = nowMs), java.time.ZoneId.systemDefault())
+            },
             line = line,
             control = pony.tothemoon.focusguard.ui.screens.model.LockOverlayDisplay.control(face.emergency),
             waitMinutes = face.emergency.waitMinutes,

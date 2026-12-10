@@ -246,7 +246,7 @@ private fun UsageMini(m: LockScreenModel) {
 @Composable
 private fun WaitFace(m: LockScreenModel, onAlwaysOpen: (AlwaysOpen) -> Unit, onCancelWait: () -> Unit, onUnlock: () -> Unit) {
     val c = DeepOff.colors
-    val w = LockOverlayDisplay.waitScreen(m.emergency, m.waitMinutes)
+    val w = LockOverlayDisplay.waitScreen(m.emergency, m.waitMinutes, m.remainingMs, m.endClock)
     val waitLeft = ((m.emergency as? EmergencyUnlockState.Waiting)?.remainingMs ?: 0L).toFloat() /
         (m.waitMinutes * 60_000L).coerceAtLeast(1L)
     BoxWithConstraints(

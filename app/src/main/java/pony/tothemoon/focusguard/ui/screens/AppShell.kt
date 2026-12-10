@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,6 +70,8 @@ import pony.tothemoon.focusguard.ui.theme.GlassBackdrop
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.delay
+import pony.tothemoon.focusguard.ui.screens.model.LockStart
 
 /** Screens above the five tabs. */
 enum class SubRoute { PROFILE, GOALS, ALARMS, ALARM_SEND, STATS, ADVANCED, BLOCK_MORE }
@@ -189,9 +192,9 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         }.filter { it > nowMs }.minOrNull()?.let { ScheduleText.nextLabel(it, nowMs, zone) }
     }
 
-    fun startLock(choice: LockChoice) {
+    fun startLock(choice: LockChoice, start: LockStart? = null) {
         val apps = choice.scope == LockScope.APPS_ONLY
-        main.startImmediateLock(choice.minutes, if (apps) LockType.APP_LOCK else LockType.PHONE_LOCK, if (apps) lockApps else emptySet())
+        main.startImmediateLock(choice.minutes, if (apps) LockType.APP_LOCK else LockType.PHONE_LOCK, if (apps) lockApps else emptySet(), start)
     }
     fun requestLock(choice: LockChoice) {
         when {
@@ -321,18 +324,29 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         }
     }
 
+    // The sheet's "now": re-read on every minute while it is open, and set to the hold's instant at the end.
+    var sheetNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var sheetHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingLock) {
+        sheetHeld = false
+        while (pendingLock != null && !sheetHeld) {
+            sheetNowMs = System.currentTimeMillis()
+            delay(LockConfirmPolicy.nextTickDelayMs(sheetNowMs))
+        }
+    }
     pendingLock?.let { choice ->
         val apps = choice.scope == LockScope.APPS_ONLY
         LockConfirmSheet(
-            model = LockConfirmPolicy.sheet(choice.minutes, choice.scope, lockApps.size, LocalTime.now(), emergency),
+            model = LockConfirmPolicy.sheet(choice.minutes, choice.scope, lockApps.size, sheetNowMs, ZoneId.systemDefault(), emergency),
             characterVariant = character.ordinal,
             lockedApps = if (apps) lockApps.map { SheetApp(it, appLabel(it)) } else emptyList(),
             openApps = state.settings.allowedApps.map { SheetApp(it, appLabel(it)) },
             onDismiss = { pendingLock = null },
-            onConfirmed = { skip ->
+            onHeld = { sheetHeld = true; sheetNowMs = it.wallMs },
+            onConfirmed = { skip, start ->
                 pendingLock = null
                 screens.afterConfirmedLock(skip)
-                startLock(choice)
+                startLock(choice, start)
             },
         )
     }
