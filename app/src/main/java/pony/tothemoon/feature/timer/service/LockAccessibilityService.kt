@@ -33,6 +33,7 @@ import pony.tothemoon.core.datastore.TimerPreference
 import pony.tothemoon.core.datastore.WebsiteBlockStore
 import pony.tothemoon.core.model.LockType
 import pony.tothemoon.core.model.ShortFormPlatform
+import pony.tothemoon.focusguard.ui.screens.model.BlockedKind
 import pony.tothemoon.core.web.BrowserSurfaces
 import pony.tothemoon.core.web.NodeSnapshot
 import pony.tothemoon.core.web.ScreenSnapshot
@@ -60,6 +61,7 @@ class LockAccessibilityService : AccessibilityService() {
     @Inject lateinit var promiseDao: PromiseDao
     @Inject lateinit var lockController: LockController
     @Inject lateinit var websiteBlockStore: WebsiteBlockStore
+    @Inject lateinit var blockedTodayStore: pony.tothemoon.core.datastore.BlockedTodayStore
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as? PowerManager }
@@ -786,7 +788,7 @@ class LockAccessibilityService : AccessibilityService() {
                     maybeForceStopViaShizuku(pkg, snap)
                     if (now - lastAppLockOverlayAt > 1200L) {
                         lastAppLockOverlayAt = now
-                        recordBlockAttempt()
+                        recordBlockAttempt(pkg)
                         FloatingBlockOverlay.show(this, "앱 잠금 중", "집중 타이머가 끝날 때까지 이 앱을 열 수 없습니다.")
                     }
                 }
@@ -803,7 +805,7 @@ class LockAccessibilityService : AccessibilityService() {
                 maybeForceStopViaShizuku(pkg, snap)
                 if (now - lastIndividualLockOverlayAt > 1200L) {
                     lastIndividualLockOverlayAt = now
-                    recordBlockAttempt()
+                    recordBlockAttempt(pkg)
                     FloatingBlockOverlay.show(
                         this,
                         "개별 앱 잠금 중",
@@ -825,7 +827,7 @@ class LockAccessibilityService : AccessibilityService() {
                     maybeForceStopViaShizuku(pkg, snap)
                     if (now - lastAppLimitToastAt > 1200L) {
                         lastAppLimitToastAt = now
-                        recordBlockAttempt()
+                        recordBlockAttempt(pkg)
                         val mins = exceededContract.dailyMinutes
                         val limitLabel = if (mins >= 60) {
                             val h = mins / 60
@@ -877,7 +879,7 @@ class LockAccessibilityService : AccessibilityService() {
         lastContentScanAt = now
 
         val urlSurfaceSnapshot = if (BrowserSurfaces.isBrowserPackage(pkg, getDiscoveredBrowserPackages()) ||
-            pkg in BrowserSurfaces.IN_APP_BROWSER_HOSTS
+            (pkg in BrowserSurfaces.IN_APP_BROWSER_HOSTS && snap.settings.inAppBrowserBlockEnabled)
         ) {
             captureSnapshot(pkg, eventCls.takeIf { eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED })
         } else {
@@ -923,7 +925,7 @@ class LockAccessibilityService : AccessibilityService() {
                         lastWebBlockAt = now
                         performWebBlockAction(blockedTarget, now)
                         websiteBlockStore.incrementSiteBlockCount(blockedTarget)
-                        recordBlockAttempt()
+                        recordBlockAttempt(pkg, webKind(pkg))
                         if (now - lastWebBlockOverlayAt > 1200L) {
                             lastWebBlockOverlayAt = now
                             FloatingBlockOverlay.show(
@@ -946,7 +948,7 @@ class LockAccessibilityService : AccessibilityService() {
                             lastWebBlockAt = now
                             performWebBlockAction(rulePath, now)
                             websiteBlockStore.incrementSiteBlockCount(rulePath)
-                            recordBlockAttempt()
+                            recordBlockAttempt(pkg, webKind(pkg))
                             if (now - lastWebBlockOverlayAt > 1200L) {
                                 lastWebBlockOverlayAt = now
                                 FloatingBlockOverlay.show(
@@ -970,7 +972,7 @@ class LockAccessibilityService : AccessibilityService() {
                         lastWebBlockAt = now
                         performWebBlockAction(linkedDomain, now)
                         websiteBlockStore.incrementSiteBlockCount(linkedDomain)
-                        recordBlockAttempt()
+                        recordBlockAttempt(pkg, webKind(pkg))
                         if (now - lastWebBlockOverlayAt > 1200L) {
                             lastWebBlockOverlayAt = now
                             FloatingBlockOverlay.show(
@@ -1022,7 +1024,7 @@ class LockAccessibilityService : AccessibilityService() {
             if (matchedPlatform != null && detectShortForm(matchedPlatform)) {
                 if (now - lastShortFormBlockAt > 250L) {
                     lastShortFormBlockAt = now
-                    recordBlockAttempt()
+                    recordBlockAttempt(pkg, shortFormKind(matchedPlatform))
                     val pLabel = when (matchedPlatform) {
                         ShortFormPlatform.YOUTUBE -> "유튜브"
                         ShortFormPlatform.INSTAGRAM -> "인스타그램"
@@ -1256,7 +1258,7 @@ class LockAccessibilityService : AccessibilityService() {
                     maybeForceStopViaShizuku(wPkg, snap)
                     if (nowMs - lastSecurityOverlayAt > 1000L) {
                         lastSecurityOverlayAt = nowMs
-                        recordBlockAttempt()
+                        recordBlockAttempt(wPkg)
                         FloatingBlockOverlay.show(
                             this,
                             "멀티윈도우 차단",
@@ -1293,9 +1295,21 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun recordBlockAttempt() {
+    private fun recordBlockAttempt(packageName: String? = null, kind: BlockedKind = BlockedKind.APP) {
         scope.launch { appSettingPreference.incrementBlockedAttemptCount() }
+        // 홈 › 막은 것 (on this phone only).
+        if (!packageName.isNullOrBlank()) runCatching { blockedTodayStore.record(packageName, kind) }
     }
+
+    private fun shortFormKind(platform: ShortFormPlatform): BlockedKind = when (platform) {
+        ShortFormPlatform.YOUTUBE -> BlockedKind.SHORTS
+        ShortFormPlatform.INSTAGRAM, ShortFormPlatform.FACEBOOK -> BlockedKind.REELS
+        ShortFormPlatform.NAVER_CLIP -> BlockedKind.CLIP
+        ShortFormPlatform.TIKTOK -> BlockedKind.APP
+    }
+
+    private fun webKind(pkg: String): BlockedKind =
+        if (pkg in BrowserSurfaces.IN_APP_BROWSER_HOSTS) BlockedKind.IN_APP_BROWSER else BlockedKind.SITE
 
     private fun checkDailyAppLimitExceeded(pkg: String, snap: GuardSnapshot): PromiseContractEntity? {
         val matchingContracts = snap.promiseContracts.filter { contract ->

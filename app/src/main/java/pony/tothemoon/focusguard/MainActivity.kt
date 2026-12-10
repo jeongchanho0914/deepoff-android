@@ -85,11 +85,13 @@ import pony.tothemoon.focusguard.ui.BlockTab
 import pony.tothemoon.focusguard.ui.DeepOffOnboardingScreen
 import pony.tothemoon.focusguard.ui.DumbPhoneHomeScreen
 import pony.tothemoon.focusguard.ui.FocusGuardProTheme
+import pony.tothemoon.focusguard.ui.screens.DebugLaunch
+import pony.tothemoon.focusguard.ui.screens.DeepOffAppShell
+import pony.tothemoon.focusguard.ui.screens.ScreensViewModel
 import pony.tothemoon.focusguard.ui.theme.ThemeMode
 import pony.tothemoon.focusguard.ui.theme.ThemeSettings
 import pony.tothemoon.core.datastore.AppSettingPreference
 import javax.inject.Inject
-import pony.tothemoon.focusguard.ui.FriendsLeaderboardScreen
 import pony.tothemoon.focusguard.ui.ImmediateLockTab
 import pony.tothemoon.focusguard.ui.LiquidGlassBackdrop
 import pony.tothemoon.focusguard.ui.LiquidGlassCard
@@ -115,6 +117,10 @@ private data class NavTabItem(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val screensViewModel: ScreensViewModel by viewModels()
+
+    /** Debug builds only: open a given screen (and theme, sample data) for screenshots. */
+    private var debugLaunch by mutableStateOf<DebugLaunch?>(null)
 
     @Inject
     lateinit var appSettingPreference: AppSettingPreference
@@ -123,6 +129,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (BuildConfig.DEBUG) DebugLaunch.from(intent)?.let { debugLaunch = it }
         intent.getStringExtra(LockController.EXTRA_BLOCK_REASON)?.let {
             blockReasonDialog = it
         }
@@ -171,6 +178,7 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra(LockController.EXTRA_BLOCK_REASON)?.let {
             blockReasonDialog = it
         }
+        if (BuildConfig.DEBUG) debugLaunch = DebugLaunch.from(intent)
 
         setContent {
             val state by viewModel.uiState.collectAsState()
@@ -219,7 +227,7 @@ class MainActivity : ComponentActivity() {
 
                 LiquidGlassBackdrop {
                     when {
-                        !onboardingCompleted -> {
+                        !onboardingCompleted && debugLaunch?.sample != true -> {
                             DeepOffOnboardingScreen(
                                 hasUsageStatsPermission = state.permissions.usageStats,
                                 onComplete = {
@@ -237,7 +245,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        currentUser == null -> {
+                        currentUser == null && debugLaunch?.sample != true -> {
                             AuthGateScreen(
                                 isLoading = authLoading,
                                 errorMessage = authError,
@@ -265,281 +273,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         else -> {
-                            val activeTabId = selectedTab.coerceIn(0, tabs.lastIndex)
-                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                val isLandscapeLayout = maxWidth >= 600.dp || maxWidth > maxHeight
-                                CompositionLocalProvider(LocalIsLandscapeLayout provides isLandscapeLayout) {
-                                    if (isLandscapeLayout) {
-                                        // 가로모드 · 태블릿: 좌측 솔리드 6-탭 네비게이션 레일 (세로 스크롤 지원)
-                                        Row(modifier = Modifier.fillMaxSize()) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxHeight()
-                                                    .background(palette.surface)
-                                                    .statusBarsPadding()
-                                                    .navigationBarsPadding()
-                                                    .displayCutoutPadding(),
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .width(76.dp)
-                                                        .fillMaxHeight()
-                                                        .verticalScroll(rememberScrollState())
-                                                        .padding(vertical = 12.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                                                ) {
-                                                    tabs.forEach { tab ->
-                                                        val isSelected = activeTabId == tab.id
-                                                        Column(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(horizontal = 8.dp)
-                                                                .clip(RoundedCornerShape(12.dp))
-                                                                .background(
-                                                                    if (isSelected) palette.accentSoft else palette.surface,
-                                                                )
-                                                                .clickable(
-                                                                    indication = null,
-                                                                    interactionSource = remember { MutableInteractionSource() },
-                                                                ) { selectedTab = tab.id }
-                                                                .padding(vertical = 10.dp),
-                                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                                            verticalArrangement = Arrangement.Center,
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = tab.icon,
-                                                                contentDescription = tab.label,
-                                                                tint = if (isSelected) palette.accent else palette.textTertiary,
-                                                                modifier = Modifier.size(22.dp),
-                                                            )
-                                                            Spacer(modifier = Modifier.height(3.dp))
-                                                            Text(
-                                                                text = tab.label,
-                                                                fontSize = 10.5.sp,
-                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                                color = if (isSelected) palette.accent else palette.textTertiary,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(0.5.dp)
-                                                        .fillMaxHeight()
-                                                        .background(palette.divider),
-                                                )
-                                            }
-
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .fillMaxHeight()
-                                                    .imePadding(),
-                                            ) {
-                                                Crossfade(
-                                                    targetState = activeTabId,
-                                                    animationSpec = tween(180),
-                                                    label = "main_tab_crossfade",
-                                                ) { tabId ->
-                                                    when (tabId) {
-                                                        0 -> ImmediateLockTab(state, viewModel)
-                                                        1 -> ReservedLockTab(state, viewModel)
-                                                        2 -> BlockTab(state, viewModel)
-                                                        3 -> StatsTab(state, viewModel)
-                                                        4 -> FriendsLeaderboardScreen(
-                                                            myFriendCode = myUsername.ifBlank { myFriendCode },
-                                                            entries = leaderboardEntries,
-                                                            incomingRequests = incomingFriendRequests,
-                                                            isLoading = leaderboardLoading,
-                                                            statusMessage = leaderboardStatus,
-                                                            onRefresh = { viewModel.refreshFriends() },
-                                                            onSendFriendRequest = { viewModel.sendFriendRequest(it) },
-                                                            onAcceptRequest = { viewModel.acceptFriendRequest(it) },
-                                                            onRejectRequest = { viewModel.rejectFriendRequest(it) },
-                                                            onRemoveFriend = { viewModel.removeFriend(it) },
-                                                            onClearStatus = { viewModel.clearLeaderboardStatus() },
-                                                            sentAlarms = sentAlarms,
-                                                            onSendAlarm = { toUid, content, fireAt, done -> viewModel.sendFriendAlarm(toUid, content, fireAt, done) },
-                                                            onOpenAlarmSend = { viewModel.refreshSentAlarms() },
-                                                        )
-                                                        else -> ProtectionSettingsTab(state, viewModel)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        // 세로모드: v5.4.6 플로팅 캡슐 하단 네비게이션 바 (6-탭 + 슬라이딩 글래스 필 + 바운스)
-                                        val contentBackdrop = rememberLayerBackdrop()
-                                        val navBarBounce = remember { Animatable(1f) }
-                                        val navDropletBounce = remember { Animatable(1f) }
-                                        LaunchedEffect(activeTabId) {
-                                            navBarBounce.snapTo(1.02f)
-                                            navBarBounce.animateTo(
-                                                targetValue = 1f,
-                                                animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMediumLow),
-                                            )
-                                        }
-                                        LaunchedEffect(activeTabId) {
-                                            navDropletBounce.snapTo(1.05f)
-                                            navDropletBounce.animateTo(
-                                                targetValue = 1f,
-                                                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMediumLow),
-                                            )
-                                        }
-                                        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-
-                                        Box(modifier = Modifier.fillMaxSize()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .then(
-                                                        if (imeVisible) {
-                                                            Modifier.imePadding()
-                                                        } else {
-                                                            Modifier
-                                                                .navigationBarsPadding()
-                                                                .padding(bottom = 84.dp)
-                                                        },
-                                                    )
-                                                    .layerBackdrop(contentBackdrop),
-                                            ) {
-                                                Crossfade(
-                                                    targetState = activeTabId,
-                                                    animationSpec = tween(180),
-                                                    label = "main_tab_crossfade",
-                                                ) { tabId ->
-                                                    when (tabId) {
-                                                        0 -> ImmediateLockTab(state, viewModel)
-                                                        1 -> ReservedLockTab(state, viewModel)
-                                                        2 -> BlockTab(state, viewModel)
-                                                        3 -> StatsTab(state, viewModel)
-                                                        4 -> FriendsLeaderboardScreen(
-                                                            myFriendCode = myUsername.ifBlank { myFriendCode },
-                                                            entries = leaderboardEntries,
-                                                            incomingRequests = incomingFriendRequests,
-                                                            isLoading = leaderboardLoading,
-                                                            statusMessage = leaderboardStatus,
-                                                            onRefresh = { viewModel.refreshFriends() },
-                                                            onSendFriendRequest = { viewModel.sendFriendRequest(it) },
-                                                            onAcceptRequest = { viewModel.acceptFriendRequest(it) },
-                                                            onRejectRequest = { viewModel.rejectFriendRequest(it) },
-                                                            onRemoveFriend = { viewModel.removeFriend(it) },
-                                                            onClearStatus = { viewModel.clearLeaderboardStatus() },
-                                                            sentAlarms = sentAlarms,
-                                                            onSendAlarm = { toUid, content, fireAt, done -> viewModel.sendFriendAlarm(toUid, content, fireAt, done) },
-                                                            onOpenAlarmSend = { viewModel.refreshSentAlarms() },
-                                                        )
-                                                        else -> ProtectionSettingsTab(state, viewModel)
-                                                    }
-                                                }
-                                            }
-
-                                            if (!imeVisible) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomCenter)
-                                                        .fillMaxWidth()
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                colors = listOf(
-                                                                    Color.Transparent,
-                                                                    palette.canvas.copy(alpha = 0.92f),
-                                                                    palette.canvas,
-                                                                ),
-                                                            ),
-                                                        )
-                                                        .navigationBarsPadding()
-                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                ) {
-                                                    CompositionLocalProvider(LocalContentBackdrop provides contentBackdrop) {
-                                                        LiquidGlassCard(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(64.dp)
-                                                                .graphicsLayer {
-                                                                    scaleX = navBarBounce.value
-                                                                    scaleY = 1f + (navBarBounce.value - 1f) * 1.35f
-                                                                },
-                                                            cornerRadius = 32.dp,
-                                                        ) {
-                                                            BoxWithConstraints(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .padding(horizontal = 6.dp, vertical = 5.dp),
-                                                            ) {
-                                                                val tabWidth = maxWidth / tabs.size
-                                                                val maxOffset = (maxWidth - tabWidth).coerceAtLeast(0.dp)
-                                                                val targetOffset = (tabWidth * activeTabId).coerceIn(0.dp, maxOffset)
-                                                                val pillOffset by animateDpAsState(
-                                                                    targetValue = targetOffset,
-                                                                    animationSpec = spring(
-                                                                        dampingRatio = 0.62f,
-                                                                        stiffness = Spring.StiffnessMediumLow,
-                                                                    ),
-                                                                    label = "bottom_nav_glass_slide",
-                                                                )
-                                                                val clampedOffset = pillOffset.coerceIn(0.dp, maxOffset)
-
-                                                                // 1. 슬라이딩 선택 필
-                                                                SlidingLiquidGlassDroplet(
-                                                                    modifier = Modifier
-                                                                        .offset(x = clampedOffset)
-                                                                        .width(tabWidth)
-                                                                        .fillMaxHeight(),
-                                                                    cornerRadius = 28.dp,
-                                                                    bounceScale = navDropletBounce.value,
-                                                                )
-
-                                                                // 2. 6-탭 아이콘 + 텍스트
-                                                                Row(
-                                                                    modifier = Modifier.fillMaxSize(),
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                ) {
-                                                                    tabs.forEach { tab ->
-                                                                        val isSelected = activeTabId == tab.id
-                                                                        Column(
-                                                                            modifier = Modifier
-                                                                                .weight(1f)
-                                                                                .fillMaxHeight()
-                                                                                .clickable(
-                                                                                    indication = null,
-                                                                                    interactionSource = remember { MutableInteractionSource() },
-                                                                                ) { selectedTab = tab.id },
-                                                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                                                            verticalArrangement = Arrangement.Center,
-                                                                        ) {
-                                                                            Icon(
-                                                                                imageVector = tab.icon,
-                                                                                contentDescription = tab.label,
-                                                                                tint = if (isSelected) palette.accent else palette.textSecondary,
-                                                                                modifier = Modifier.size(21.dp),
-                                                                            )
-                                                                            Spacer(modifier = Modifier.height(2.dp))
-                                                                            Text(
-                                                                                text = tab.label,
-                                                                                fontSize = 10.sp,
-                                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                                                color = if (isSelected) palette.accent else palette.textSecondary,
-                                                                                maxLines = 1,
-                                                                                softWrap = false,
-                                                                                overflow = TextOverflow.Ellipsis,
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            DeepOffAppShell(viewModel, screensViewModel, debugLaunch)
                         }
                     }
 

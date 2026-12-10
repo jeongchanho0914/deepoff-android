@@ -1,0 +1,26 @@
+package pony.tothemoon.focusguard.ui.screens.model
+
+import java.time.LocalTime
+
+/** Small Korean text helpers shared by the screens (pure, JVM-testable). */
+object KoreanText {
+    /** "오후 9:40" — 12-hour clock with 오전/오후, as in the mockup. */
+    fun clock(time: LocalTime): String {
+        val h = time.hour
+        val h12 = if (h % 12 == 0) 12 else h % 12
+        return (if (h < 12) "오전 " else "오후 ") + h12 + ":" + time.minute.toString().padStart(2, '0')
+    }
+
+    /** True when the last syllable of [word] has a final consonant (받침); non-Hangul counts as none. */
+    fun hasFinalConsonant(word: String): Boolean {
+        val last = word.trimEnd().lastOrNull() ?: return false
+        if (last !in '가'..'힣') return false
+        return (last - '가') % 28 != 0
+    }
+
+    /** 을/를 after [word]. */
+    fun objectParticle(word: String): String = if (hasFinalConsonant(word)) "을" else "를"
+
+    /** 이/가 after [word]. */
+    fun subjectParticle(word: String): String = if (hasFinalConsonant(word)) "이" else "가"
+}

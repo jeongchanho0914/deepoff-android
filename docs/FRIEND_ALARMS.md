@@ -41,7 +41,7 @@
 ### 울림 화면과 집중 잠금
 `FriendAlarmRingActivity`는 잠금 화면 위에 켜지고 화면을 켜요(`showWhenLocked`, `turnScreenOn`). 진짜 알람이라서 허용한 예외예요(예약 잠금 알림은 화면을 켜지 않아요). 큰 보낸 사람 캐릭터, 이름, 문구, 길게 밀어서 끄기, 5분 뒤 다시 알림, 끈 뒤 "일어났어요" 답장 한 번이에요. 전체 화면 알림(`USE_FULL_SCREEN_INTENT`)과 함께 시도하고, 오버레이 권한(이미 잠금에 필요)이 있으면 백그라운드에서도 바로 열려요.
 
-집중 잠금 중에도 울려요: 잠금 오버레이(`LockScreenService`)는 `ACTION_ALLOW_FRIEND_ALARM_RING`을 받으면 비켜서고(`hideOverlayForTemporaryPackage`), 울림이 끝나면 `ACTION_RESTORE_OVERLAY`로 돌아와요. 잠금이 안 켜져 있으면 아무것도 건드리지 않아요. 울림 화면이 앞에서 벗어나는 순간(HOME·뒤로·최근 앱·화면 꺼짐) 아직 답하지 않은 알람은 5분 뒤 다시 알림으로 돌리고 오버레이를 바로 복원해요(HOME으로 잠금을 우회할 수 없어요). 화면이 앞에 계속 떠 있는 경우를 위해 10분 안전장치도 있어요. DeepOff 자신은 접근성 엔진·앱 잠금의 강제 종료 대상이 아니에요(`shouldForceStopPackage(..., ownPackage)`). 결정은 `core/safety/FriendAlarmLockPolicy.kt`, 실제 화면은 에뮬레이터에서 확인해요.
+집중 잠금 중에도 울려요: 잠금 오버레이(`LockScreenService`)는 `ACTION_ALLOW_FRIEND_ALARM_RING`을 받으면 비켜서고(`hideOverlayForTemporaryPackage`), 울림이 끝나면 `ACTION_RESTORE_OVERLAY`로 돌아와요. 잠금이 안 켜져 있으면 아무것도 건드리지 않아요. 울림 화면이 앞에서 벗어나는 순간(HOME·뒤로·최근 앱·화면 꺼짐) 아직 답하지 않은 알람은 5분 뒤 다시 알림으로 돌리고 오버레이를 바로 복원해요(HOME으로 잠금을 우회할 수 없어요). 화면이 앞에 계속 떠 있는 경우를 위해 10분 안전장치도 있어요. DeepOff 자신은 접근성 엔진·앱 잠금의 강제 종료 대상이 아니에요(`shouldForceStopPackage(..., ownPackage)`). 결정은 `core/safety/FriendAlarmLockPolicy.kt`, 실제 화면은 에뮬레이터에서 확인해요. 울림 화면은 저장된 테마를 따르고(`alarm-ring.html`), 디버그 빌드에서는 `--es screen alarm-ring`으로 샘플 울림을 볼 수 있어요(`docs/DESIGN_SYSTEM.md`). 보내기·목록 화면은 `ui/screens/GoalsAlarmsScreens.kt`예요.
 
 ## 남은 위험·한계
 - 푸시가 없으니 "지금" 알람도 받는 폰이 깨어 있지 않으면 즉시 울리지 않아요(최대 약 15분, Doze에서는 더 길 수 있어요). 앱을 강제 종료했거나 배터리 최적화가 강하게 걸린 기기에서는 더 늦어요.

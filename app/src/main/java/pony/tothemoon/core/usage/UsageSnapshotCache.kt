@@ -81,10 +81,12 @@ class UsageSnapshotCache(
     private fun compute(now: Long, zone: ZoneId, today: LocalDate): UsageSnapshot {
         val dayStart = DayBoundary.startOfDayMs(today, zone)
         val excluded = setOf(ownPackage)
-        val todayAgg = UsageAggregator.aggregate(source.events(dayStart, now), dayStart, now, zone, excluded)
+        val todayAgg = UsageAggregator.aggregate(
+            source.events(dayStart - UsageAggregator.SEED_LOOKBACK_MS, now), dayStart, now, zone, excluded,
+        )
 
         val (yStart, yEndSame) = DayBoundary.yesterdaySameTime(now, zone)
-        val yEvents = source.events(yStart, dayStart)
+        val yEvents = source.events(yStart - UsageAggregator.SEED_LOOKBACK_MS, dayStart)
         val yFull = UsageAggregator.aggregate(yEvents, yStart, dayStart, zone, excluded)
         val ySame = UsageAggregator.aggregate(yEvents, yStart, yEndSame, zone, excluded)
 

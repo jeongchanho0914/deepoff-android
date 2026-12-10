@@ -44,8 +44,11 @@ for (const width of [390, 1280]) {
   }));
   check(m.sw <= m.cw && m.bw <= m.cw, `${width}px no horizontal overflow (scrollWidth ${m.sw} / clientWidth ${m.cw})`);
   check(m.links.filter((h) => h === APK).length >= 1, `${width}px APK link points to releases/latest/download/DeepOff.apk`);
-  for (const t of ['친구 승인 해제', '숏폼 정밀 차단', '배터리·프라이버시', '가두지 않는 잠금', '알 수 없는 앱 설치', '접근성', 'Shizuku', 'SHA-256', 'Android 9 이상', 'iOS는 지원하지 않아요', '개인정보']) {
+  for (const t of ['같이 하면', '숏폼 정밀 차단', '배터리·프라이버시', '가두지 않는 잠금', '알 수 없는 앱 설치', '접근성', 'Shizuku', 'SHA-256', 'Android 9 이상', 'iOS는 지원하지 않아요', '개인정보']) {
     check(m.text.includes(t), `${width}px text contains "${t}"`);
+  }
+  for (const t of ['친구 승인', '해제 요청', '풀어 달라고']) {
+    check(!m.text.includes(t), `${width}px text has no friend-unlock copy "${t}"`);
   }
   check(errors.length === 0, `${width}px console errors = ${errors.length}${errors.length ? ' ' + errors.join(' | ') : ''}`);
   await page.screenshot({ path: join(shots, `landing-${width}.png`), fullPage: true });

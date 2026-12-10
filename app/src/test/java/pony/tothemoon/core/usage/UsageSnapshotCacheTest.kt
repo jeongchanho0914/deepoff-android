@@ -79,8 +79,10 @@ class UsageSnapshotCacheTest {
     fun snapshotCarriesTodayYesterdayCategoriesAndLabels() {
         val ys = DayBoundary.startOfDayMs(day.minusDays(1), seoul)
         val ts = DayBoundary.startOfDayMs(day, seoul)
-        source.provider = { s, _ ->
-            if (s == ts) listOf(
+        // Today's query is the one that reaches past today's start (it may begin earlier, to see an app
+        // already in front at midnight); yesterday's ends exactly at today's start.
+        source.provider = { _, e ->
+            if (e > ts) listOf(
                 UsageEventRecord("yt", UsageEventKind.FOREGROUND, at(10)),
                 UsageEventRecord("yt", UsageEventKind.BACKGROUND, at(10, 20)),
                 UsageEventRecord("me", UsageEventKind.FOREGROUND, at(11)),
@@ -100,5 +102,16 @@ class UsageSnapshotCacheTest {
         assertEquals(20 * 60_000L, snap.perCategoryMs[UsageCategory.OTHER])
         assertEquals("YT", snap.appLabels["yt"])
         assertEquals(20, snap.hourlyMinutes[10])
+    }
+
+    @Test
+    fun `an app in front since before midnight counts from midnight`() {
+        val opened = at(23, 30, date = day.minusDays(1))
+        val all = listOf(UsageEventRecord("yt", UsageEventKind.FOREGROUND, opened))
+        source.provider = { s, e -> all.filter { it.timeMs in s..e } }
+        now = at(0, 40)
+        val snap = cache.get(force = true)
+        assertEquals(40 * 60_000L, snap.totalMs)
+        assertEquals(40 * 60_000L, snap.perAppMs["yt"])
     }
 }

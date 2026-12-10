@@ -44,7 +44,7 @@ internal class AndroidUsageSource(private val context: Context) : UsageSource {
                 UsageEvents.Event.DEVICE_SHUTDOWN -> UsageEventKind.SCREEN_OFF
                 else -> continue
             }
-            out += UsageEventRecord(event.packageName, kind, event.timeStamp)
+            out += UsageEventRecord(event.packageName, kind, event.timeStamp, event.className)
         }
         return out
     }

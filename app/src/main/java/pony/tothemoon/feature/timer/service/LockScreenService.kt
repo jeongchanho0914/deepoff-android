@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -127,6 +128,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     @Inject lateinit var timerPreference: TimerPreference
     @Inject lateinit var appSettingPreference: AppSettingPreference
     @Inject lateinit var lockController: LockController
+    @Inject lateinit var emergencySettingsStore: pony.tothemoon.core.datastore.EmergencySettingsStore
+    @Inject lateinit var usageRepository: pony.tothemoon.core.usage.UsageRepository
 
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     override val savedStateRegistry: SavedStateRegistry
@@ -447,9 +450,25 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
             setViewTreeLifecycleOwner(this@LockScreenService)
             setViewTreeSavedStateRegistryOwner(this@LockScreenService)
             setContent {
-                FocusGuardProTheme(themeStyle = settings.uiThemeStyle) {
+                val theme by appSettingPreference.themeSettingsFlow.collectAsState(initial = pony.tothemoon.focusguard.ui.theme.ThemeSettings())
+                val emergency by emergencySettingsStore.settingsFlow.collectAsState(initial = pony.tothemoon.core.safety.EmergencyUnlockSettings())
+                val usage by usageRepository.snapshot.collectAsState()
+                FocusGuardProTheme(settings = theme) {
                     val liveTimer = currentTimerState.value ?: timer
+                    val face = LockFaceInputs(
+                        characterVariant = pony.tothemoon.focusguard.ui.screens.characterVariant(
+                            pony.tothemoon.focusguard.ui.screens.LocalCharacter.get(this@LockScreenService),
+                        ),
+                        emergency = emergency,
+                        usage = usage,
+                        openApps = currentAllowedApps.map { pkg ->
+                            pony.tothemoon.focusguard.ui.screens.SheetApp(pkg, appLabel(pkg))
+                        },
+                        onPhone = { launchPhoneApp() },
+                        onAlarm = { launchAlarmApp() },
+                    )
                     LiquidGlassLockOverlay(
+                        face = face,
                         timer = liveTimer,
                         settings = settings,
                         onEmergencyCall = { launchEmergencyDialer() },
@@ -732,6 +751,36 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         }
     }
 
+    private fun appLabel(pkg: String): String =
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+
+    /** 전화: the dialer, always reachable while locked (hidden like a call, so the lock comes back after). */
+    private fun launchPhoneApp() {
+        val intent = Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val packages = buildSet {
+            intent.resolveActivity(packageManager)?.packageName?.let { add(it) }
+            getSystemService(TelecomManager::class.java)?.defaultDialerPackage?.let { add(it) }
+            add("com.android.server.telecom")
+            add("com.samsung.android.incallui")
+        }
+        val started = runCatching { startActivity(intent) }.isSuccess
+        if (LockStabilitySafety.shouldHideOverlayAfterEmergencyDialerLaunch(started)) {
+            hideOverlayForTemporaryPackage(packages, isCall = true)
+        }
+    }
+
+    /** 알람: the clock app's alarm list, always reachable while locked. */
+    private fun launchAlarmApp() {
+        val intent = Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val target = intent.resolveActivity(packageManager)?.packageName ?: return
+        val started = runCatching { startActivity(intent) }.isSuccess
+        if (LockSafetyDecisions.shouldPublishForegroundPackage(started)) {
+            AllowedAppSessionTracker.enterAllowedApp(target)
+            LockAccessibilityService.currentForegroundPackage = target
+            hideOverlayForTemporaryPackage(setOf(target), isCall = false)
+        }
+    }
+
     private fun queryForegroundPackage(): String? =
         AppUsageCalculator.queryForegroundPackage(this, lookbackMs = 3_000L)
 
@@ -987,6 +1036,7 @@ private fun LiquidGlassLockOverlay(
     onAdvancePomodoroPhase: (TimerInfo) -> Unit,
     onRecordCompletion: () -> Unit,
     onDismissCompletion: () -> Unit,
+    face: LockFaceInputs,
 ) {
     val context = LocalContext.current
     val powerManager = remember(context) {
@@ -1181,385 +1231,88 @@ private fun LiquidGlassLockOverlay(
                     }
                 }
             } else {
-                androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val isLandscape = maxWidth > maxHeight
-                    val isTabletLandscape = isLandscape && maxWidth >= 840.dp
-                    if (isLandscape) {
-                        // 가로 회전 시 데스크 시계(스탠바이) 모드: 대형 현재 시각 + 남은 잠금 시간 + 허용 앱 (태블릿 비례 확대)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(
-                                    horizontal = if (isTabletLandscape) 56.dp else 36.dp,
-                                    vertical = if (isTabletLandscape) 36.dp else 24.dp,
-                                ),
-                            horizontalArrangement = Arrangement.spacedBy(if (isTabletLandscape) 40.dp else 28.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // 왼쪽: 초대형 현재 시각 + 남은 잠금 시간 + 진행 바
-                            Column(
-                                modifier = Modifier.weight(1.1f),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.Start,
-                            ) {
-                                if (timer.isPomodoro) {
-                                    Text(
-                                        text = "집중 시간 · ${timer.pomoCurrentRound} / ${timer.pomoTotalRounds} 라운드",
-                                        color = FocusColors.AccentBlue,
-                                        fontSize = if (isTabletLandscape) 16.sp else 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                }
-                                Text(
-                                    text = currentClock,
-                                    color = FocusColors.PureWhite,
-                                    fontSize = if (isTabletLandscape) 118.sp else 90.sp,
-                                    fontWeight = FontWeight.ExtraLight,
-                                    letterSpacing = (-2).sp,
-                                    lineHeight = if (isTabletLandscape) 122.sp else 94.sp,
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = "남은 잠금",
-                                        color = FocusColors.TextSecondary,
-                                        fontSize = if (isTabletLandscape) 15.sp else 13.sp,
-                                        modifier = Modifier.padding(bottom = 5.dp),
-                                    )
-                                    Text(
-                                        text = timeText,
-                                        color = FocusColors.AccentBlue,
-                                        fontSize = if (isTabletLandscape) 40.sp else 32.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 1.sp,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.85f)
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x22FFFFFF)),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
-                                            .height(6.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(FocusColors.AccentBlue),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "$elapsedLabel · ${progressPct}%",
-                                    color = FocusColors.TextMuted,
-                                    fontSize = 12.sp,
-                                )
-                            }
-
-                            // 오른쪽: 명언 + 허용 앱 독 + 긴급 통화
-                            Column(
-                                modifier = Modifier.weight(0.9f),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(68.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    androidx.compose.animation.Crossfade(
-                                        targetState = currentQuote,
-                                        animationSpec = androidx.compose.animation.core.tween(900),
-                                        label = "landscape_quote_crossfade",
-                                    ) { quote ->
-                                        Text(
-                                            text = quote.text,
-                                            color = FocusColors.SilverGlow,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 20.sp,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-
-                                if (settings.allowedApps.isNotEmpty()) {
-                                    val allowedList = remember(settings.allowedApps) { settings.allowedApps.toList() }
-                                    LiquidGlassCard(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        cornerRadius = 20.dp,
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Text("허용 앱", color = FocusColors.TextSecondary, fontSize = 11.sp)
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                itemsIndexed(allowedList, key = { _, pkg -> pkg }) { _, pkg ->
-                                                    val icon = rememberAppIcon(pkg)
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(44.dp)
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .clickable { onLaunchAllowedApp(pkg) },
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        if (icon != null) {
-                                                            Image(
-                                                                bitmap = icon,
-                                                                contentDescription = pkg,
-                                                                modifier = Modifier.fillMaxSize(),
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                EmergencyActions(
-                                    timer = timer,
-                                    onEmergencyCall = onEmergencyCall,
-                                    onBeginEmergencyWait = onBeginEmergencyWait,
-                                    onCancelEmergencyWait = onCancelEmergencyWait,
-                                    onEmergencyUnlock = onEmergencyUnlock,
-                                    fontSizeSp = 12,
-                                    horizontalPaddingDp = 20,
-                                    verticalPaddingDp = 9,
-                                )
-                            }
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 28.dp, vertical = 52.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                    // 상단 심플 현재 시각
-                    Text(
-                        text = currentClock,
-                        color = FocusColors.TextSecondary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 1.sp,
-                    )
-
-                    // 중앙 대형 원형 진행 링 + 바로 아래 박스 없는 심플 페이드 명언
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        // 큰 타이머 위 단계 표시 (뽀모도로일 때 집중 시간 / 라운드 명확히 표시)
-                        if (timer.isPomodoro) {
-                            Text(
-                                text = "집중 시간 · ${timer.pomoCurrentRound} / ${timer.pomoTotalRounds} 라운드",
-                                color = FocusColors.AccentBlue,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp,
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                        }
-                        Box(
-                            modifier = Modifier.size(272.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val strokeWidth = 12.dp.toPx()
-                                val sweep = (360f * animatedProgress).coerceAtLeast(2f)
-                                // 0% -> 100%로 갈수록 색이 끊김 없이 점점 더 진하고 깊어지는 주황색 보간
-                                val progressColor = androidx.compose.ui.graphics.lerp(
-                                    start = Color(0xFFFFD8B8),
-                                    stop = Color(0xFFFF5500),
-                                    fraction = animatedProgress.coerceIn(0f, 1f),
-                                )
-                                drawArc(
-                                    color = Color(0x1EFFFFFF),
-                                    startAngle = -90f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                                )
-                                drawArc(
-                                    color = progressColor.copy(alpha = 0.14f + 0.24f * animatedProgress),
-                                    startAngle = -90f,
-                                    sweepAngle = sweep,
-                                    useCenter = false,
-                                    style = Stroke(width = strokeWidth + 10.dp.toPx(), cap = StrokeCap.Round),
-                                )
-                                drawArc(
-                                    color = progressColor,
-                                    startAngle = -90f,
-                                    sweepAngle = sweep,
-                                    useCenter = false,
-                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = timeText,
-                                    color = FocusColors.TextPrimary,
-                                    fontSize = 42.sp,
-                                    fontWeight = FontWeight.Light,
-                                    letterSpacing = 1.5.sp,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "$elapsedLabel · ${progressPct}%",
-                                    color = FocusColors.TextSecondary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(34.dp))
-
-                        // 박스 없이 텍스트만 심플하게 + 부드러운 Crossfade 전환 (고정 높이로 주변 UI 흔들림 방지)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(92.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            androidx.compose.animation.Crossfade(
-                                targetState = currentQuote,
-                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 900),
-                                label = "quote_crossfade",
-                            ) { quote ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = quote.text,
-                                        color = FocusColors.SilverGlow,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center,
-                                        lineHeight = 25.sp,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (!quote.author.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = "— ${quote.author}",
-                                            color = FocusColors.TextMuted,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Normal,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 하단 좌우 스크롤 허용 앱 독 (가장자리에서 작아졌다가 안쪽으로 스크롤되면 자연스럽게 커짐!)
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        if (settings.allowedApps.isNotEmpty()) {
-                            val allowedList = remember(settings.allowedApps) { settings.allowedApps.toList() }
-                            val dockState = rememberLazyListState()
-
-                            LiquidGlassCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 22.dp,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text("허용 앱", color = FocusColors.TextSecondary, fontSize = 11.sp)
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(
-                                        state = dockState,
-                                        contentPadding = PaddingValues(horizontal = 18.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        itemsIndexed(allowedList, key = { _, pkg -> pkg }) { idx, pkg ->
-                                            val icon = rememberAppIcon(pkg)
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .graphicsLayer {
-                                                        val info = dockState.layoutInfo
-                                                        val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == idx }
-                                                        val viewportWidth = (info.viewportEndOffset - info.viewportStartOffset).toFloat().coerceAtLeast(1f)
-                                                        val edgeZone = viewportWidth * 0.24f
-                                                        val scaleFactor = if (itemInfo != null && allowedList.size > 4) {
-                                                            val centerX = itemInfo.offset + itemInfo.size / 2f
-                                                            val distFromEdge = minOf(
-                                                                centerX - info.viewportStartOffset,
-                                                                info.viewportEndOffset - centerX,
-                                                            )
-                                                            val t = (distFromEdge / edgeZone).coerceIn(0f, 1f)
-                                                            0.64f + t * 0.36f
-                                                        } else 1f
-                                                        scaleX = scaleFactor
-                                                        scaleY = scaleFactor
-                                                        alpha = 0.42f + ((scaleFactor - 0.64f) / 0.36f).coerceIn(0f, 1f) * 0.58f
-                                                    }
-                                                    .clip(RoundedCornerShape(13.dp))
-                                                    .clickable { onLaunchAllowedApp(pkg) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                if (icon != null) {
-                                                    Image(
-                                                        bitmap = icon,
-                                                        contentDescription = pkg,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        EmergencyActions(
-                            timer = timer,
-                            onEmergencyCall = onEmergencyCall,
-                            onBeginEmergencyWait = onBeginEmergencyWait,
-                            onCancelEmergencyWait = onCancelEmergencyWait,
-                            onEmergencyUnlock = onEmergencyUnlock,
-                            fontSizeSp = 13,
-                            horizontalPaddingDp = 24,
-                            verticalPaddingDp = 11,
-                        )
-                    }
-                        }
-                    }
-                }
+                DeepOffLockFace(
+                    timer = timer,
+                    remainingMs = remainingMs,
+                    line = currentQuote.text,
+                    face = face,
+                    onEmergencyCall = onEmergencyCall,
+                    onBeginEmergencyWait = onBeginEmergencyWait,
+                    onCancelEmergencyWait = onCancelEmergencyWait,
+                    onEmergencyUnlock = onEmergencyUnlock,
+                    onLaunchAllowedApp = onLaunchAllowedApp,
+                )
             }
         }
     }
+}
+
+/** What the redesigned lock face needs besides the timer. */
+internal data class LockFaceInputs(
+    val characterVariant: Int,
+    val emergency: pony.tothemoon.core.safety.EmergencyUnlockSettings,
+    val usage: pony.tothemoon.core.usage.UsageSnapshot,
+    val openApps: List<pony.tothemoon.focusguard.ui.screens.SheetApp>,
+    val onPhone: () -> Unit,
+    val onAlarm: () -> Unit,
+)
+
+/** The lock and emergency-wait screens (lock.html, emergency-wait.html) on the running timer. */
+@Composable
+private fun DeepOffLockFace(
+    timer: TimerInfo,
+    remainingMs: Long,
+    line: String,
+    face: LockFaceInputs,
+    onEmergencyCall: () -> Unit,
+    onBeginEmergencyWait: () -> Unit,
+    onCancelEmergencyWait: () -> Unit,
+    onEmergencyUnlock: () -> Unit,
+    onLaunchAllowedApp: (String) -> Unit,
+) {
+    var state by remember(timer.emergencyWait) { mutableStateOf<EmergencyUnlockState>(EmergencyUnlockState.Idle) }
+    LaunchedEffect(timer.emergencyWait) {
+        while (true) {
+            state = EmergencyUnlockPolicy.stateOf(
+                timer.emergencyWait,
+                System.currentTimeMillis(),
+                android.os.SystemClock.elapsedRealtime(),
+                BootSession.currentBootCount,
+            )
+            if (timer.emergencyWait == null || state == EmergencyUnlockState.Ready) break
+            delay(1_000L)
+        }
+    }
+    val now = LocalTime.now()
+    val end = now.plusSeconds(remainingMs / 1000L)
+    val usage = face.usage
+    val today = (usage.totalMs / 60_000L).toInt()
+    pony.tothemoon.focusguard.ui.screens.LockOverlayScreen(
+        model = pony.tothemoon.focusguard.ui.screens.LockScreenModel(
+            characterVariant = face.characterVariant,
+            remainingMs = remainingMs,
+            totalMs = timer.durationMs,
+            endClock = pony.tothemoon.focusguard.ui.screens.model.KoreanText.clock(end),
+            line = line,
+            control = pony.tothemoon.focusguard.ui.screens.model.LockOverlayDisplay.control(face.emergency),
+            waitMinutes = face.emergency.waitMinutes,
+            emergency = state,
+            hourly = usage.hourlyMinutes.takeIf { usage.accessGranted },
+            todayMinutes = today,
+            vsYesterdayMinutes = if (usage.accessGranted && usage.yesterdayTotalMs != null) today - (usage.yesterdaySameTimeMs / 60_000L).toInt() else null,
+            openApps = face.openApps,
+            nowHour = now.hour,
+        ),
+        onAlwaysOpen = {
+            when (it) {
+                pony.tothemoon.focusguard.ui.screens.model.AlwaysOpen.EMERGENCY_CALL -> onEmergencyCall()
+                pony.tothemoon.focusguard.ui.screens.model.AlwaysOpen.PHONE -> face.onPhone()
+                pony.tothemoon.focusguard.ui.screens.model.AlwaysOpen.ALARM -> face.onAlarm()
+            }
+        },
+        onOpenApp = onLaunchAllowedApp,
+        onBeginWait = onBeginEmergencyWait,
+        onCancelWait = onCancelEmergencyWait,
+        onUnlock = onEmergencyUnlock,
+    )
 }
