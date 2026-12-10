@@ -45,18 +45,27 @@ object LockStabilitySafety {
         5, // MODE_CALL_REDIRECT
     )
 
+    /** Screens that only exist while a call rings or is connected (unlike a dialer, which opens without one). */
+    private val IN_CALL_ONLY_PACKAGES = setOf(
+        "com.android.incallui",
+        "com.samsung.android.incallui",
+        "com.android.server.telecom",
+    )
+
     fun isCallAudioMode(audioMode: Int?): Boolean = audioMode in CALL_AUDIO_MODES
 
     /**
-     * A call is in progress only when telephony or the audio mode says so: a visible dialer is not a call
-     * (the system EmergencyDialer opens with none, and marking it as one kept the launcher usable after
-     * HOME). Only when neither source can be read does an explicit call screen count, so an incoming call
-     * is never covered when READ_PHONE_STATE is missing.
+     * A visible dialer is not a call: the system EmergencyDialer opens with none, and marking it as one kept
+     * the launcher usable after HOME. When telephony can be read (READ_PHONE_STATE) only it decides, so no
+     * app can fake a call through the audio mode. Without it, a ringing or in-call audio mode or an
+     * in-call-only screen (a silent ring leaves the audio mode normal) counts; with no audio mode either,
+     * any explicit call screen does, so an incoming call is never covered.
      */
-    fun shouldMarkPhoneCallActive(callState: Int?, explicitCallPackage: String?, audioMode: Int? = null): Boolean =
-        isCallStateActive(callState) ||
-            isCallAudioMode(audioMode) ||
-            (callState == null && audioMode == null && !explicitCallPackage.isNullOrBlank())
+    fun shouldMarkPhoneCallActive(callState: Int?, explicitCallPackage: String?, audioMode: Int? = null): Boolean = when {
+        callState != null -> isCallStateActive(callState)
+        isCallAudioMode(audioMode) || explicitCallPackage in IN_CALL_ONLY_PACKAGES -> true
+        else -> audioMode == null && !explicitCallPackage.isNullOrBlank()
+    }
 
     /**
      * While a dialer, the phone shortcut or an alarm app is temporarily allowed, the lock comes back as
@@ -76,14 +85,15 @@ object LockStabilitySafety {
 
     /**
      * A call-UI or alarm event is the foreground only when its window just came up or is the active window.
-     * A late content change from a dialer already sent behind the launcher must not count, or it would
-     * re-hide a lock that just came back.
+     * A late content change from a dialer already sent behind the launcher (or arriving mid-transition, when
+     * the active window is unknown) must not count, or it would re-hide a lock that just came back.
+     * New call and alarm screens arrive as window-state changes, so they always pass.
      */
     fun isSystemSurfaceEventInForeground(
         isWindowStateChange: Boolean,
         eventPackage: String,
         activeRootPackage: String?,
-    ): Boolean = isWindowStateChange || activeRootPackage == null || activeRootPackage == eventPackage
+    ): Boolean = isWindowStateChange || activeRootPackage == eventPackage
 
     fun shouldRequestTemporaryOverlayAllow(
         isOverlayCurrentlyVisible: Boolean,

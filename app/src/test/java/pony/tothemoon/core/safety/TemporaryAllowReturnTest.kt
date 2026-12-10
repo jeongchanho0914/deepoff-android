@@ -34,13 +34,39 @@ class TemporaryAllowReturnTest {
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_RINGING, null, null))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_IN_CALL))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_RINGTONE))
+        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_OFFHOOK, "com.android.phone", MODE_NORMAL))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_CALL_SCREENING))
         assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_CALL_REDIRECT))
         // VoIP (MODE_IN_COMMUNICATION) is an app, not a phone call: the lock still covers it.
         assertFalse(LockStabilitySafety.shouldMarkPhoneCallActive(null, null, MODE_IN_COMMUNICATION))
-        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_IDLE, null, MODE_IN_CALL))
         assertFalse(restore(foreground = LAUNCHER, isHomeLauncher = true, callInProgress = true))
         assertFalse(restore(foreground = OTHER_APP, allowed = false, callInProgress = true))
+    }
+
+    @Test
+    fun `통화 상태를 읽을 수 있으면 오디오 모드만으로 통화라고 보지 않는다`() {
+        assertFalse(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_IDLE, null, MODE_IN_CALL))
+        assertFalse(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_IDLE, null, MODE_RINGTONE))
+        assertFalse(LockStabilitySafety.shouldMarkPhoneCallActive(CALL_STATE_IDLE, "com.android.incallui", MODE_RINGTONE))
+    }
+
+    @Test
+    fun `권한이 없고 무음으로 전화가 와도 통화 화면이 뜨면 통화로 본다`() {
+        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, "com.android.incallui", MODE_NORMAL))
+        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, "com.samsung.android.incallui", MODE_NORMAL))
+        assertTrue(LockStabilitySafety.shouldMarkPhoneCallActive(null, "com.android.server.telecom", MODE_NORMAL))
+        // A dialer can be open without a call: it is not enough on its own.
+        assertFalse(LockStabilitySafety.shouldMarkPhoneCallActive(null, "com.google.android.dialer", MODE_NORMAL))
+        assertFalse(restore(foreground = LAUNCHER, isHomeLauncher = true, callInProgress = true))
+    }
+
+    @Test
+    fun `다이얼러 화면이 이미 허용돼 있으면 이벤트마다 다시 요청하지 않는다`() {
+        val allowed = setOf("com.android.phone", "com.android.server.telecom")
+        assertFalse(LockStabilitySafety.shouldRequestTemporaryOverlayAllow(false, allowed, "com.android.phone"))
+        // The lock came back (overlay visible) or a new package: ask again.
+        assertTrue(LockStabilitySafety.shouldRequestTemporaryOverlayAllow(true, allowed, "com.android.phone"))
+        assertTrue(LockStabilitySafety.shouldRequestTemporaryOverlayAllow(false, allowed, "com.android.incallui"))
     }
 
     @Test
@@ -76,13 +102,15 @@ class TemporaryAllowReturnTest {
                 activeRootPackage = LAUNCHER,
             ),
         )
+        // Mid-transition the active window can be unknown: a content change then does not count either.
+        assertFalse(LockStabilitySafety.isSystemSurfaceEventInForeground(false, "com.android.phone", null))
     }
 
     @Test
     fun `새로 뜬 통화 화면이나 알람 화면은 바로 앞 화면으로 본다`() {
         assertTrue(LockStabilitySafety.isSystemSurfaceEventInForeground(true, "com.android.incallui", LAUNCHER))
         assertTrue(LockStabilitySafety.isSystemSurfaceEventInForeground(false, "com.android.incallui", "com.android.incallui"))
-        assertTrue(LockStabilitySafety.isSystemSurfaceEventInForeground(false, "com.google.android.deskclock", null))
+        assertTrue(LockStabilitySafety.isSystemSurfaceEventInForeground(true, "com.google.android.deskclock", null))
     }
 
     @Test

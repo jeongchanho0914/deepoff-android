@@ -632,7 +632,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                 }
                 val systemPackages = currentSystemPackages()
                 val callInProgress = currentCallInProgress()
-                if (!callInProgress && !LockSafetyDecisions.isCallUiPackage(topPkg, systemPackages)) {
+                // The loop keeps the call flag true to the phone: a call that starts inside an allowed dialer
+                // marks it (the accessibility service no longer re-asks on every dialer event).
+                if (callInProgress) {
+                    isPhoneCallActive = true
+                } else if (!LockSafetyDecisions.isCallUiPackage(topPkg, systemPackages)) {
                     isPhoneCallActive = false
                 }
                 val geminiAllowed = "com.google.android.apps.bard" in currentAllowedApps &&

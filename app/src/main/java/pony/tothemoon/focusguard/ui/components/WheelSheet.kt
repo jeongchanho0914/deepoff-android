@@ -315,7 +315,8 @@ fun WheelColumn(
 @Composable
 fun DurationWheel(
     state: DurationWheelState,
-    onStateChange: (DurationWheelState) -> Unit,
+    /** Applies a change to the current state; two wheels can report in the same frame, so never a stale copy. */
+    onUpdate: ((DurationWheelState) -> DurationWheelState) -> Unit,
     onCancel: () -> Unit,
     onConfirm: (Int) -> Unit,
     note: (Int) -> String,
@@ -338,8 +339,8 @@ fun DurationWheel(
                 when (e.key) {
                     Key.Enter, Key.NumPadEnter -> { if (latest.canConfirm) onConfirm(latest.totalMinutes); true }
                     Key.Escape -> { onCancel(); true }
-                    Key.DirectionUp -> { onStateChange(latest.withHours(latest.hours + 1).settled()); true }
-                    Key.DirectionDown -> { onStateChange(latest.withHours(latest.hours - 1).settled()); true }
+                    Key.DirectionUp -> { onUpdate { it.withHours(it.hours + 1).settled() }; true }
+                    Key.DirectionDown -> { onUpdate { it.withHours(it.hours - 1).settled() }; true }
                     else -> false
                 }
             }
@@ -350,7 +351,7 @@ fun DurationWheel(
         Text(title, style = t.label, color = c.text2)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             chips.forEach { m ->
-                DeepOffChip(DurationWheelState.chipLabel(m), selected = state.isChipSelected(m), onClick = { onStateChange(latest.chip(m)) })
+                DeepOffChip(DurationWheelState.chipLabel(m), selected = state.isChipSelected(m), onClick = { onUpdate { it.chip(m) } })
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
@@ -361,8 +362,8 @@ fun DurationWheel(
                 unit = "시간",
                 format = { it.toString() },
                 valid = error == null,
-                onValueChange = { onStateChange(latest.withHours(it)) },
-                onSettle = { onStateChange(latest.withHours(it).settled()) },
+                onValueChange = { h -> onUpdate { it.withHours(h) } },
+                onSettle = { h -> onUpdate { it.withHours(h).settled() } },
             )
             WheelColumn(
                 value = state.minutes,
@@ -371,8 +372,8 @@ fun DurationWheel(
                 unit = "분",
                 format = { it.toString().padStart(2, '0') },
                 valid = error == null,
-                onValueChange = { onStateChange(latest.withMinutes(it)) },
-                onSettle = { onStateChange(latest.withMinutes(it).settled()) },
+                onValueChange = { m -> onUpdate { it.withMinutes(m) } },
+                onSettle = { m -> onUpdate { it.withMinutes(m).settled() } },
             )
         }
         Text(
@@ -428,7 +429,7 @@ fun WheelSheet(
                 Box(Modifier.padding(top = 10.dp).size(40.dp, 5.dp).clip(DeepOffShapes.Pill).background(DeepOff.colors.text3))
                 DurationWheel(
                     state = state,
-                    onStateChange = { state = it },
+                    onUpdate = { f -> state = f(state) },
                     onCancel = onDismiss,
                     onConfirm = onConfirm,
                     note = note,
@@ -445,7 +446,7 @@ fun WheelSheet(
 private fun WheelPreview() = PreviewSurface {
     var s by remember { mutableStateOf(DurationWheelState.open(85)) }
     Box(Modifier.glass(glassStyle(solid = true), DeepOffShapes.Sheet)) {
-        DurationWheel(s, { s = it }, onCancel = {}, onConfirm = {}, note = { "오후 9:40까지" }, chips = DurationWheelState.LOCK_CHIPS)
+        DurationWheel(s, { f -> s = f(s) }, onCancel = {}, onConfirm = {}, note = { "오후 9:40까지" }, chips = DurationWheelState.LOCK_CHIPS)
     }
 }
 

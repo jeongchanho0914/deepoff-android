@@ -264,7 +264,7 @@ private fun Gallery(
                     var s by remember { mutableStateOf(DurationWheelState.open(85)) }
                     GlassSurface(Modifier.fillMaxWidth(), shape = DeepOffShapes.Sheet, solid = true) {
                         DurationWheel(
-                            s, { s = it }, onCancel = { s = DurationWheelState.open(85) }, onConfirm = {},
+                            s, { f -> s = f(s) }, onCancel = { s = DurationWheelState.open(85) }, onConfirm = {},
                             note = { "${formatDuration(it)} 잠가요" }, chips = DurationWheelState.LOCK_CHIPS,
                         )
                     }

@@ -406,7 +406,7 @@ class LockAccessibilityService : AccessibilityService() {
                     isOverlayCurrentlyVisible = LockScreenService.isOverlayCurrentlyVisible,
                     currentAllowedPackages = LockScreenService.currentTemporaryAllowedPackages,
                     targetPackage = pkg,
-                ) || (isCallUi && !LockScreenService.isPhoneCallActive)
+                )
                 if (shouldRequestOverlayAllow) {
                     if (isCallUi) {
                         LockScreenService.requestAllowCallOverlay(this, pkg)
