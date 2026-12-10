@@ -1357,6 +1357,7 @@ internal fun buildFocusSyncPayload(
     activityStatus: String,
     updatedAt: Any,
     deleteMarker: Any,
+    focusEndsAtEpochMs: Long = 0L,
 ): Map<String, Any> {
     val maxDay = 1440
     val maxWeek = 10080
