@@ -36,15 +36,23 @@ class HoldGesture(holdMs: Long, private val slopPx: Float) {
     }
 
     fun frame(atMs: Long): Phase {
-        if (phase == Phase.HOLDING && atMs - downMs >= holdMs) phase = Phase.DONE
+        if (phase == Phase.HOLDING && held(atMs)) phase = Phase.DONE
         return phase
     }
 
     fun release(atMs: Long): Phase {
         if (phase != Phase.HOLDING) return phase
-        phase = if (atMs - downMs >= holdMs) Phase.DONE else Phase.CANCELED
+        phase = if (held(atMs)) Phase.DONE else Phase.CANCELED
         return phase
     }
+
+    /** The system took the pointer away (or the gesture was reset): never a completed hold. */
+    fun cancel(): Phase {
+        if (phase == Phase.HOLDING) phase = Phase.CANCELED
+        return phase
+    }
+
+    private fun held(atMs: Long): Boolean = atMs - downMs >= holdMs
 
     /** 0..1 of the fill at [atMs]: proportional while holding, full once done, empty otherwise. */
     fun progress(atMs: Long): Float = when (phase) {

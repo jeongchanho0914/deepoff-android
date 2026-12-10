@@ -1595,7 +1595,9 @@ class MainViewModel @Inject constructor(
                 lockTrigger = LockTrigger.IMMEDIATE,
                 blockedApps = blocked,
                 durationMs = clampedMinutes * 60_000L,
-            ).let { if (start == null) it else it.copy(startWallTimeMs = start.wallMs, startElapsedRealtimeMs = start.elapsedRealtimeMs) }
+                startWallTimeMs = start?.wallMs ?: System.currentTimeMillis(),
+                startElapsedRealtimeMs = start?.elapsedRealtimeMs ?: android.os.SystemClock.elapsedRealtime(),
+            )
             lockController.startLock(timer)
             currentUser.value?.let { syncFocusStatsInternal(it) }
         }

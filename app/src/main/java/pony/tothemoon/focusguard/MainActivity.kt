@@ -194,10 +194,16 @@ class MainActivity : ComponentActivity() {
                 requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9101)
             }
         }
-        intent?.getStringExtra(LockController.EXTRA_BLOCK_REASON)?.let {
-            blockReasonDialog = it
+        val freshLaunch = pony.tothemoon.focusguard.ui.screens.model.AppBlockScreen.showFromLaunch(
+            restored = savedInstanceState != null,
+            launchedFromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
+        )
+        if (freshLaunch) {
+            intent?.getStringExtra(LockController.EXTRA_BLOCK_REASON)?.let {
+                blockReasonDialog = it
+            }
+            intent?.getStringExtra(LockController.EXTRA_BLOCKED_PACKAGE)?.let { blockedAppPackage = it }
         }
-        intent?.getStringExtra(LockController.EXTRA_BLOCKED_PACKAGE)?.let { blockedAppPackage = it }
         if (BuildConfig.DEBUG) debugLaunch = DebugLaunch.from(intent)
 
         setContent {
@@ -450,6 +456,11 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    // The lock ended while the block screen was up: nothing is blocked any more.
+                    var sawLock by remember(blockedAppPackage) { mutableStateOf(false) }
+                    LaunchedEffect(blockedAppPackage, state.activeTimer) {
+                        if (state.activeTimer != null) sawLock = true else if (sawLock) blockedAppPackage = null
+                    }
                     blockedAppPackage?.let { pkg ->
                         val timer = state.activeTimer
                         val model = remember(pkg, timer) {

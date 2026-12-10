@@ -31,6 +31,12 @@ object AppBlockScreen {
         )
     }
 
+    /**
+     * Only a fresh launch from app lock shows the block screen: an activity recreated from saved state
+     * (rotation, theme, process death) or reopened from recents still carries the old extra.
+     */
+    fun showFromLaunch(restored: Boolean, launchedFromHistory: Boolean): Boolean = !restored && !launchedFromHistory
+
     /** "오후 4:41에 잠금이 끝나요" ("내일" past midnight), or null when the lock has already ended. */
     fun endLine(nowMs: Long, endMs: Long, zone: ZoneId): String? =
         if (endMs <= nowMs) null else "${KoreanText.endAtMs(nowMs, endMs, zone)}에 잠금이 끝나요"

@@ -247,8 +247,6 @@ private fun UsageMini(m: LockScreenModel) {
 private fun WaitFace(m: LockScreenModel, onAlwaysOpen: (AlwaysOpen) -> Unit, onCancelWait: () -> Unit, onUnlock: () -> Unit) {
     val c = DeepOff.colors
     val w = LockOverlayDisplay.waitScreen(m.emergency, m.waitMinutes, m.remainingMs, m.endClock)
-    val waitLeft = ((m.emergency as? EmergencyUnlockState.Waiting)?.remainingMs ?: 0L).toFloat() /
-        (m.waitMinutes * 60_000L).coerceAtLeast(1L)
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars),
@@ -266,7 +264,7 @@ private fun WaitFace(m: LockScreenModel, onAlwaysOpen: (AlwaysOpen) -> Unit, onC
                 MockCharacter(m.characterVariant, box = 128.dp, live = true, sleeping = !w.ready)
                 BigClock(w.clock, Modifier.padding(top = 8.dp))
                 Text(w.line, style = DeepOff.type.body, color = c.text2, modifier = Modifier.padding(top = 8.dp))
-                ProgressLine(waitLeft, Modifier.padding(top = 18.dp).widthIn(max = 280.dp))
+                ProgressLine(w.fill, Modifier.padding(top = 18.dp).widthIn(max = 280.dp))
                 Caption(
                     if (w.ready) "지금 풀면 이번 잠금은 지키지 못한 걸로 남아요" else "기다리는 동안에도 긴급전화·전화·알람은 그대로 쓸 수 있어요",
                     center = true, modifier = Modifier.padding(top = 14.dp).widthIn(max = 260.dp),

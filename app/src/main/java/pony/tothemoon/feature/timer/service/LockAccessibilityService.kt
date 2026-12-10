@@ -794,7 +794,15 @@ class LockAccessibilityService : AccessibilityService() {
                     if (now - lastAppLockOverlayAt > 1200L) {
                         lastAppLockOverlayAt = now
                         recordBlockAttempt(pkg)
-                        FloatingBlockOverlay.show(this, "앱 잠금 중", "집중 타이머가 끝날 때까지 이 앱을 열 수 없습니다.")
+                        // Same words as the app-lock block screen: the app's name and when the lock ends.
+                        val block = pony.tothemoon.focusguard.ui.screens.model.AppBlockScreen.model(
+                            packageName = pkg,
+                            label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull(),
+                            endLine = pony.tothemoon.focusguard.ui.screens.model.AppBlockScreen.endLine(
+                                now, now + activeTimer.remainingMillis(nowWallMs = now), java.time.ZoneId.systemDefault(),
+                            ),
+                        )
+                        FloatingBlockOverlay.show(this, block.title, block.line)
                     }
                 }
                 return

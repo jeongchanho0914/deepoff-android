@@ -19,7 +19,7 @@ class ReleaseCopyScanTest {
         val app = File("src/main")
         val root = File("..")
         assertTrue("run from the app module: ${File(".").absolutePath}", app.isDirectory)
-        val roots = listOf(app, File(root, "site"), File(root, "docs"), File(root, "README.md"))
+        val roots = listOf(app, File("src/debug"), File("src/release"), File(root, "site"), File(root, "docs"), File(root, "README.md"))
         val hits = roots.flatMap { r ->
             r.walkTopDown()
                 .onEnter { it.name != "node_modules" && it.name != "build" && it.name != "licenses" }

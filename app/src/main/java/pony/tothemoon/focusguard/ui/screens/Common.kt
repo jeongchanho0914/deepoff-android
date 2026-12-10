@@ -392,6 +392,7 @@ fun HoldButton(
     fun finish() {
         if (done) return
         done = true
+        scope.launch { progress.snapTo(1f) }
         holding = false
         holdChange(false)
         view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
@@ -436,25 +437,30 @@ fun HoldButton(
                         }
                         if (gesture.phase == HoldGesture.Phase.DONE) finish()
                     }
-                    while (gesture.phase == HoldGesture.Phase.HOLDING) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        when {
-                            change == null -> gesture.move(SystemClock.uptimeMillis(), Float.NaN, Float.NaN)
-                            change.changedToUpIgnoreConsumed() -> gesture.release(change.uptimeMillis)
-                            else -> gesture.move(change.uptimeMillis, change.position.x, change.position.y)
+                    try {
+                        while (gesture.phase == HoldGesture.Phase.HOLDING) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            when {
+                                change == null -> gesture.cancel()
+                                change.changedToUpIgnoreConsumed() -> gesture.release(change.uptimeMillis)
+                                else -> gesture.move(change.uptimeMillis, change.position.x, change.position.y)
+                            }
+                            change?.consume()
                         }
-                        change?.consume()
-                    }
-                    if (gesture.phase == HoldGesture.Phase.DONE) {
-                        // A release at or after the hold time: let the ticker finish if no frame ran yet.
-                        scope.launch { progress.snapTo(1f) }
-                        finish()
-                    } else {
-                        ticker.cancel()
-                        holding = false
-                        holdChange(false)
-                        scope.launch { progress.animateTo(0f, tween(260)) }
+                    } finally {
+                        // Also when the pointer coroutine itself is reset mid-hold: a lost press never completes.
+                        gesture.cancel()
+                        when {
+                            gesture.phase == HoldGesture.Phase.DONE -> finish()
+                            !done -> {
+                                ticker.cancel()
+                                holding = false
+                                holdChange(false)
+                                scope.launch { progress.animateTo(0f, tween(260)) }
+                            }
+                            else -> ticker.cancel()
+                        }
                     }
                 }
             },

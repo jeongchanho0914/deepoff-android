@@ -2,7 +2,6 @@ package pony.tothemoon.focusguard.ui.screens.model
 
 import pony.tothemoon.core.safety.EmergencyUnlockSettings
 import pony.tothemoon.focusguard.ui.components.formatDuration
-import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -60,7 +59,7 @@ object LockConfirmPolicy {
         emergency: EmergencyUnlockSettings,
         title: String? = null,
     ): LockConfirmSheetModel =
-        sheet(minutes, scope, appCount, Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime(), emergency, title)
+        build(minutes, scope, appCount, KoreanText.endAtMs(nowMs, nowMs + minutes * 60_000L, zone), emergency, title)
 
     /** Milliseconds until the wall clock's next minute (1..60 000), when the sheet's end time can change. */
     fun nextTickDelayMs(nowMs: Long): Long = MINUTE_MS - Math.floorMod(nowMs, MINUTE_MS)
@@ -74,8 +73,16 @@ object LockConfirmPolicy {
         now: LocalTime,
         emergency: EmergencyUnlockSettings,
         title: String? = null,
+    ): LockConfirmSheetModel = build(minutes, scope, appCount, KoreanText.endAt(now, minutes), emergency, title)
+
+    private fun build(
+        minutes: Int,
+        scope: LockScope,
+        appCount: Int,
+        end: String,
+        emergency: EmergencyUnlockSettings,
+        title: String?,
     ): LockConfirmSheetModel {
-        val end = KoreanText.endAt(now, minutes)
         val on = emergency.enabled
         return LockConfirmSheetModel(
             title = title ?: "${formatDuration(minutes)} 잠글까요?",

@@ -138,6 +138,11 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         mutableStateOf(if (debug?.screen == "confirm" || debug?.screen == "confirm-off") LockChoice(60, false, LockScope.WHOLE_PHONE) else null)
     }
     val emergency = if (debug?.screen == "confirm-off" || debug?.screen == "lock-off") EmergencyUnlockSettings(enabled = false, waitMinutes = emergencyStored.waitMinutes) else emergencyStored
+    // The confirm sheet's "now": re-read on every minute while it is open, on every resume (the minute
+    // ticks pause while the device sleeps), and set to the hold's instant at the end.
+    var sheetNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var sheetHeld by remember { mutableStateOf(false) }
+    var sheetResumes by remember { mutableIntStateOf(0) }
     var permTick by remember { mutableIntStateOf(0) }
     var alarmTick by remember { mutableIntStateOf(0) }
 
@@ -149,6 +154,7 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         screens.refreshUsage()
         permTick++
         alarmTick++
+        sheetResumes++
         onPauseOrDispose { }
     }
     BackHandler(enabled = routes.isNotEmpty()) { routes.removeAt(routes.lastIndex) }
@@ -199,7 +205,11 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
     fun requestLock(choice: LockChoice) {
         when {
             choice.scope == LockScope.APPS_ONLY && lockApps.isEmpty() -> pickingLockApps = true
-            LockConfirmPolicy.shouldAsk(emergency.enabled, confirmBeforeLock) -> pendingLock = choice
+            LockConfirmPolicy.shouldAsk(emergency.enabled, confirmBeforeLock) -> {
+                sheetNowMs = System.currentTimeMillis()
+                sheetHeld = false
+                pendingLock = choice
+            }
             else -> startLock(choice)
         }
     }
@@ -324,11 +334,7 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
         }
     }
 
-    // The sheet's "now": re-read on every minute while it is open, and set to the hold's instant at the end.
-    var sheetNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var sheetHeld by remember { mutableStateOf(false) }
-    LaunchedEffect(pendingLock) {
-        sheetHeld = false
+    LaunchedEffect(pendingLock, sheetResumes) {
         while (pendingLock != null && !sheetHeld) {
             sheetNowMs = System.currentTimeMillis()
             delay(LockConfirmPolicy.nextTickDelayMs(sheetNowMs))
