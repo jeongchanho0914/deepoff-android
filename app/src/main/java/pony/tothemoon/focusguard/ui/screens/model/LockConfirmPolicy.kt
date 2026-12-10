@@ -9,7 +9,7 @@ enum class LockScope { WHOLE_PHONE, APPS_ONLY }
 /** What the lock-confirm sheet shows (DESIGN.md §9). */
 data class LockConfirmSheetModel(
     val title: String,
-    /** "오후 9:40" (the sheet writes "<b>오후 9:40</b>까지 · 범위"). */
+    /** "오후 9:40", or "내일 오후 1:58" past midnight (the sheet writes "<b>오후 9:40</b>까지 · 범위"). */
     val endTime: String,
     val scopeLabel: String,
     /** 잠겨요 row value. */
@@ -53,7 +53,7 @@ object LockConfirmPolicy {
         emergency: EmergencyUnlockSettings,
         title: String? = null,
     ): LockConfirmSheetModel {
-        val end = KoreanText.clock(now.plusMinutes(minutes.toLong()))
+        val end = KoreanText.endAt(now, minutes)
         val on = emergency.enabled
         return LockConfirmSheetModel(
             title = title ?: "${formatDuration(minutes)} 잠글까요?",

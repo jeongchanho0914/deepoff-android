@@ -42,11 +42,12 @@ import pony.tothemoon.core.datastore.AppSettingPreference
 import pony.tothemoon.focusguard.ui.components.CardStack
 import pony.tothemoon.focusguard.ui.components.DeepOffChip
 import pony.tothemoon.focusguard.ui.components.DeepOffSwitch
-import pony.tothemoon.focusguard.ui.components.DurationKeypad
-import pony.tothemoon.focusguard.ui.components.DurationKeypadState
+import pony.tothemoon.focusguard.ui.components.DurationWheel
+import pony.tothemoon.focusguard.ui.components.DurationWheelState
 import pony.tothemoon.focusguard.ui.components.FloatingTabBar
 import pony.tothemoon.focusguard.ui.components.GlassButton
-import pony.tothemoon.focusguard.ui.components.KeypadSheet
+import pony.tothemoon.focusguard.ui.components.WheelSheet
+import pony.tothemoon.focusguard.ui.components.formatDuration
 import pony.tothemoon.focusguard.ui.components.ListDivider
 import pony.tothemoon.focusguard.ui.components.ListGroup
 import pony.tothemoon.focusguard.ui.components.ListRow
@@ -85,7 +86,7 @@ import javax.inject.Inject
  * Extras (all optional): `palette` vermillion|purple|blue, `mode` system|dark|light, `card` 1|2|3,
  * `reduce` true|false (reduce transparency) — written to the real theme settings in DataStore, so
  * the gallery shows what the stored settings produce; `section` all|theme|characters|stages|cards|
- * toasts|keypad|list|controls; `stage` 0–4 for the large character; `sheet` true opens the keypad sheet.
+ * toasts|wheel|list|controls; `stage` 0–4 for the large character; `sheet` true opens the wheel sheet.
  */
 @AndroidEntryPoint
 class DesignGalleryActivity : ComponentActivity() {
@@ -258,11 +259,14 @@ private fun Gallery(
                     ToastStack(toasts, onDismiss = { toasts.remove(it) })
                 }
             }
-            if (show("keypad")) item {
-                Section("키패드") {
-                    var s by remember { mutableStateOf(DurationKeypadState.open(85)) }
+            if (show("wheel")) item {
+                Section("시간 휠") {
+                    var s by remember { mutableStateOf(DurationWheelState.open(85)) }
                     GlassSurface(Modifier.fillMaxWidth(), shape = DeepOffShapes.Sheet, solid = true) {
-                        DurationKeypad(s, { s = it }, onCancel = { s = DurationKeypadState.open(85) }, onConfirm = {})
+                        DurationWheel(
+                            s, { s = it }, onCancel = { s = DurationWheelState.open(85) }, onConfirm = {},
+                            note = { "${formatDuration(it)} 잠가요" }, chips = DurationWheelState.LOCK_CHIPS,
+                        )
                     }
                     GlassButton("시트로 열기", { sheet = true }, Modifier.fillMaxWidth())
                 }
@@ -300,7 +304,10 @@ private fun Gallery(
             FloatingTabBar(tab, { tab = it }, onLockNow = {})
         }
         if (sheet) {
-            KeypadSheet(initialMinutes = 30, onDismiss = { sheet = false }, onConfirm = { sheet = false }, title = "긴급 해제 대기", minMinutes = 5, maxMinutes = 180, chips = listOf(10, 30, 60, 120))
+            WheelSheet(
+                initialMinutes = 30, onDismiss = { sheet = false }, onConfirm = { sheet = false }, note = { "길게 눌러 풀면 ${formatDuration(it)} 기다려요" },
+                title = "긴급 해제 대기", minMinutes = 5, maxMinutes = 180, chips = listOf(5, 15, 45, 90),
+            )
         }
     }
 }

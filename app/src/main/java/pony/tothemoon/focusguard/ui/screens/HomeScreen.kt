@@ -51,10 +51,11 @@ import pony.tothemoon.core.usage.UsageGoals
 import pony.tothemoon.core.usage.UsageSnapshot
 import pony.tothemoon.focusguard.ui.components.CardStack
 import pony.tothemoon.focusguard.ui.components.GlassButton
-import pony.tothemoon.focusguard.ui.components.KeypadSheet
+import pony.tothemoon.focusguard.ui.components.DurationWheelState
 import pony.tothemoon.focusguard.ui.components.SegmentedControl
 import pony.tothemoon.focusguard.ui.components.ToastItem
 import pony.tothemoon.focusguard.ui.components.ToastStack
+import pony.tothemoon.focusguard.ui.components.WheelSheet
 import pony.tothemoon.focusguard.ui.components.formatDuration
 import pony.tothemoon.focusguard.ui.components.rememberCardStackState
 import pony.tothemoon.focusguard.ui.screens.model.BlockedItem
@@ -166,7 +167,7 @@ private fun HomeStack(
     var minutes by rememberSaveable { mutableIntStateOf(LockChips.DEFAULT_MINUTES) }
     var custom by rememberSaveable { mutableStateOf(false) }
     var scope by rememberSaveable { mutableStateOf(LockScope.WHOLE_PHONE) }
-    var keypad by remember { mutableStateOf(false) }
+    var wheel by remember { mutableStateOf(false) }
     // The clock under the card moves once a minute.
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMs = System.currentTimeMillis() } }
@@ -195,7 +196,7 @@ private fun HomeStack(
                 minutes = minutes, custom = custom, scope = scope, appCount = selectedAppCount, projection = projection,
                 shape = cardShape, now = now,
                 onPreset = { minutes = it; custom = false },
-                onCustom = { keypad = true },
+                onCustom = { wheel = true },
                 onScope = { scope = it; if (it == LockScope.APPS_ONLY && selectedAppCount == 0) onPickApps() },
                 onPickApps = onPickApps,
                 onLockNow = { onLockNow(LockChoice(minutes, custom, scope)) },
@@ -220,14 +221,16 @@ private fun HomeStack(
     }
     Caption("긴급전화·전화·알람은 잠겨도 열려 있어요", center = true, modifier = Modifier.padding(top = 4.dp))
 
-    if (keypad) {
-        KeypadSheet(
+    if (wheel) {
+        WheelSheet(
             initialMinutes = if (custom) minutes else 45,
-            onDismiss = { keypad = false },
-            onConfirm = { minutes = it; custom = true; keypad = false },
+            onDismiss = { wheel = false },
+            onConfirm = { minutes = it; custom = true; wheel = false },
+            note = { "${KoreanText.endAt(LocalTime.now(), it)}까지" },
             title = "잠글 시간",
             minMinutes = 1,
-            maxMinutes = 720,
+            maxMinutes = DurationWheelState.LOCK_MAX_MINUTES,
+            chips = DurationWheelState.LOCK_CHIPS,
         )
     }
 }

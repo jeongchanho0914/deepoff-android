@@ -55,7 +55,6 @@ import pony.tothemoon.core.usage.UsageGoals
 import pony.tothemoon.core.usage.UsageSnapshot
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.ui.components.DeepOffChip
-import pony.tothemoon.focusguard.ui.components.KeypadSheet
 import pony.tothemoon.focusguard.ui.components.ListDivider
 import pony.tothemoon.focusguard.ui.components.ListGroup
 import pony.tothemoon.focusguard.ui.components.ListRow
@@ -63,6 +62,8 @@ import pony.tothemoon.focusguard.ui.components.PrimaryButton
 import pony.tothemoon.focusguard.ui.components.RoundGlassButton
 import pony.tothemoon.focusguard.ui.components.RowTrailing
 import pony.tothemoon.focusguard.ui.components.SegmentedControl
+import pony.tothemoon.focusguard.ui.components.DurationWheelState
+import pony.tothemoon.focusguard.ui.components.WheelSheet
 import pony.tothemoon.focusguard.ui.components.character.Character
 import pony.tothemoon.focusguard.ui.components.formatDuration
 import pony.tothemoon.focusguard.ui.screens.model.KoreanText
@@ -90,8 +91,8 @@ fun GoalsScreen(
     val c = DeepOff.colors
     val model = remember(usage, goals) { UsageCards.build(usage.totalMs, usage.perAppMs, usage.appLabels, goals) }
     val g = goals.sanitized()
-    var keypadDaily by remember { mutableStateOf(false) }
-    var keypadApp by remember { mutableStateOf<String?>(null) }
+    var wheelDaily by remember { mutableStateOf(false) }
+    var wheelApp by remember { mutableStateOf<String?>(null) }
     val stage = stageOverride ?: emotion.stage.level
     ScreenColumn {
         BackTitle("사용 목표", onBack, centered = true)
@@ -124,7 +125,7 @@ fun GoalsScreen(
             }
             Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(120, 180, 240).forEach { m -> DeepOffChip(formatDuration(m), goal == m, { onDaily(m) }) }
-                DeepOffChip("직접", goal != null && goal !in listOf(120, 180, 240), { keypadDaily = true })
+                DeepOffChip("직접", goal != null && goal !in listOf(120, 180, 240), { wheelDaily = true })
             }
         }
         GroupTitle("앱별 목표")
@@ -144,23 +145,23 @@ fun GoalsScreen(
                     icon = { AppIcon(pkg, name, size = 40.dp) },
                     value = appGoal?.let { formatDuration(it) } ?: "목표 없음",
                     trailing = RowTrailing.Chevron,
-                    onClick = { keypadApp = pkg },
+                    onClick = { wheelApp = pkg },
                 )
             }
             if (apps.isEmpty()) ListRow(title = "아직 쓴 앱이 없어요", sub = "앱을 쓰면 여기서 목표를 정할 수 있어요")
         }
     }
-    if (keypadDaily) {
-        KeypadSheet(
-            initialMinutes = g.dailyTotalMinutes ?: 180, onDismiss = { keypadDaily = false },
-            onConfirm = { onDaily(it); keypadDaily = false }, title = "하루 목표", minMinutes = 10, maxMinutes = 960,
+    if (wheelDaily) {
+        WheelSheet(
+            initialMinutes = g.dailyTotalMinutes ?: 180, onDismiss = { wheelDaily = false },
+            onConfirm = { onDaily(it); wheelDaily = false }, title = "하루 목표", minMinutes = 10, maxMinutes = DurationWheelState.GOAL_MAX_MINUTES,
             chips = listOf(60, 120, 180, 240), note = { "넘으면 캐릭터가 화내기 시작해요" },
         )
     }
-    keypadApp?.let { pkg ->
-        KeypadSheet(
-            initialMinutes = g.perAppMinutes[pkg] ?: 30, onDismiss = { keypadApp = null },
-            onConfirm = { onApp(pkg, it); keypadApp = null }, title = "${usage.appLabels[pkg] ?: knownAppLabel(pkg)} 목표", minMinutes = 5, maxMinutes = 720,
+    wheelApp?.let { pkg ->
+        WheelSheet(
+            initialMinutes = g.perAppMinutes[pkg] ?: 30, onDismiss = { wheelApp = null },
+            onConfirm = { onApp(pkg, it); wheelApp = null }, title = "${usage.appLabels[pkg] ?: knownAppLabel(pkg)} 목표", minMinutes = 5, maxMinutes = DurationWheelState.GOAL_MAX_MINUTES,
             chips = listOf(15, 30, 60, 90), note = { "넘으면 캐릭터가 화내기 시작해요" },
         )
     }
@@ -275,7 +276,7 @@ fun AlarmSendScreen(
     var custom by remember { mutableStateOf("") }
     var whenIdx by remember { mutableIntStateOf(0) }
     var at by remember { mutableStateOf(LocalTime.now().plusHours(1).withMinute(0)) }
-    var keypad by remember { mutableStateOf(false) }
+    var wheel by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     val content = preset?.let { AlarmContent.preset(it) } ?: AlarmContent.custom(custom)
@@ -318,9 +319,9 @@ fun AlarmSendScreen(
             GlassTextField(custom, { if (it.length <= FriendAlarmConfig.MAX_CUSTOM_TEXT) custom = it }, "짧게 써요", Modifier.padding(top = 10.dp), trailing = "${custom.length}/${FriendAlarmConfig.MAX_CUSTOM_TEXT}")
         }
         GroupTitle("언제")
-        SegmentedControl(listOf("지금", "10분 뒤", "시각 지정"), whenIdx, { whenIdx = it; if (it == 2) keypad = true })
+        SegmentedControl(listOf("지금", "10분 뒤", "시각 지정"), whenIdx, { whenIdx = it; if (it == 2) wheel = true })
         if (whenIdx == 2) {
-            Row(Modifier.padding(top = 10.dp).clip(DeepOffShapes.Pill).clickable { keypad = true }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 10.dp).clip(DeepOffShapes.Pill).clickable { wheel = true }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 InfoChip(KoreanText.clock(at), large = true)
                 Text("  바꾸기", style = DeepOff.type.label, color = c.text2)
             }
@@ -347,15 +348,15 @@ fun AlarmSendScreen(
             enabled = !sending && to != null && content != null,
         )
     }
-    if (keypad) {
-        TimeKeypad(at, onDismiss = { keypad = false }, onPick = { at = it; keypad = false })
+    if (wheel) {
+        TimeWheel(at, onDismiss = { wheel = false }, onPick = { at = it; wheel = false })
     }
 }
 
-/** Picks a clock time with the minute keypad: minutes after midnight. */
+/** Picks a clock time with the 시간/분 wheels: minutes after midnight. */
 @Composable
-private fun TimeKeypad(initial: LocalTime, onDismiss: () -> Unit, onPick: (LocalTime) -> Unit) {
-    KeypadSheet(
+private fun TimeWheel(initial: LocalTime, onDismiss: () -> Unit, onPick: (LocalTime) -> Unit) {
+    WheelSheet(
         initialMinutes = (initial.hour * 60 + initial.minute).coerceAtLeast(1),
         onDismiss = onDismiss,
         onConfirm = { onPick(LocalTime.of((it / 60) % 24, it % 60)) },

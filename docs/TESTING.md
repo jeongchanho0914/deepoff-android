@@ -38,6 +38,8 @@ The usage-goals feature spec is `docs/specs/usage-goals.feature`. Its scenarios 
 
 ## 디자인 시스템 시나리오
 
-`docs/specs/ui-foundation.feature`의 시나리오는 같은 제목의 JVM JUnit 테스트로 실행돼요: `app/src/test/java/pony/tothemoon/focusguard/ui/theme/`의 `DeepOffTokensTest`(팔레트·대비)와 `ThemeSettingsAndPolicyTest`(설정 코덱·유리·모션), 그리고 `ui/components/`의 `DurationKeypadStateTest`, `CharacterLogicTest`, `StackMathTest`. 화면에 그려지는 모습(테마 전환, 유리, 캐릭터 움직임, 카드 드래그)은 디버그 빌드의 디자인 갤러리(`docs/DESIGN_SYSTEM.md`)를 에뮬레이터에서 열어 확인해요. 각 컴포넌트 파일에는 `@Preview`도 있어요.
+`docs/specs/ui-foundation.feature`의 시나리오는 같은 제목의 JVM JUnit 테스트로 실행돼요: `app/src/test/java/pony/tothemoon/focusguard/ui/theme/`의 `DeepOffTokensTest`(팔레트·대비)와 `ThemeSettingsAndPolicyTest`(설정 코덱·유리·모션), 그리고 `ui/components/`의 `CharacterLogicTest`, `StackMathTest`. 화면에 그려지는 모습(테마 전환, 유리, 캐릭터 움직임, 카드 드래그)은 디버그 빌드의 디자인 갤러리(`docs/DESIGN_SYSTEM.md`)를 에뮬레이터에서 열어 확인해요. 각 컴포넌트 파일에는 `@Preview`도 있어요.
+
+`docs/specs/wheel-dialer.feature`의 시나리오는 같은 제목의 JVM JUnit 테스트예요: `ui/components/DurationWheelStateTest`(휠 범위·24시간 분 고정·분 휠 순환·튕김 멈춤 칸·눌러 이동·칩·읽어주기), `ui/screens/model/LockEndTextTest`("내일" 끝 시각·24시간 확인 시트·카드 그래프), `core/safety/TemporaryAllowReturnTest`(긴급전화·전화·알람 뒤 잠금 복귀와 통화 판정). 첫 시나리오는 main에서 실패하던 다이얼러 버그 재현이에요. 실제 긴급 다이얼러→HOME, 통화 중 HOME, 햅틱 틱, TalkBack 위아래 쓸기, 휠 모양은 에뮬레이터에서 확인해요(디버그 갤러리 `--es section wheel`, `--ez sheet true`). verify-gates는 `.kt` 테스트를 읽지 못해요.
 
 `docs/specs/ui-screens.feature`의 시나리오는 같은 제목의 JVM JUnit 테스트예요: `app/src/test/java/pony/tothemoon/focusguard/ui/screens/model/`의 `LockConfirmPolicyTest`(확인 시트 규칙), `HomeCardsTest`(카드 순서·칩), `LockProjectionTest`(잠그면 줄어드는 시간), `LockOverlayDisplayTest`(긴급 해제 꺼짐 표시·항상 열린 세 버튼·대기 화면), `WeekViewTest`, `BlockedTodayTest`, `UsageCardTest`, `ScheduleTextTest`. 화면 모양은 에뮬레이터에서 디버그 화면 갤러리(`--ez sample true --es screen <이름>`, `docs/DESIGN_SYSTEM.md`)로 두 테마 이상 찍어 확인해요. verify-gates는 `.kt` 테스트를 읽지 못하니 `--skip spec`으로 돌리고 시나리오 → 테스트 표는 PR에 둬요. 랜딩 페이지는 `site/e2e`(`npm test`)로 확인해요.

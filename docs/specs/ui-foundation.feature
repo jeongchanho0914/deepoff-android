@@ -80,40 +80,8 @@ Feature: DeepOff design system tokens, theme settings, motion and component logi
 
   # ── c2: components ──
 
-  Scenario: keypad digits enter from the right
-    Given the keypad opened at 30 minutes
-    When the user presses 1, 2 and 5
-    Then the value is 1 hour 25 minutes
-
-  Scenario: the first digit replaces the starting value
-    Given the keypad opened at 2 hours
-    When the user presses 4
-    Then the value is 4 minutes
-
-  Scenario: minutes above 59 roll over into hours
-    Given the keypad opened fresh
-    When the user presses 9 and 0
-    Then the value is 1 hour 30 minutes
-
-  Scenario: backspace removes the last digit and on a fresh keypad clears it
-    Given the keypad opened at 45 minutes
-    When the user presses backspace
-    Then the value is 0; after entering 1, 2, 5 and backspace it is 12 minutes
-
-  Scenario: the keypad keeps at most four digits and ignores leading zeros
-    Given the keypad opened fresh
-    When the user presses 0, 0, 1, 2, 3, 4 and 5
-    Then the digits are "1234"
-
-  Scenario: values outside the range disable confirm with the reason
-    Given the range 1 minute to 12 hours
-    When the value is 0 or 12 hours 1 minute
-    Then 완료 is disabled with "1분 이상으로 정해 주세요" or "12시간까지만 정할 수 있어요"
-
-  Scenario: a quick chip sets the value and the next digit appends
-    Given the keypad opened at 30 minutes
-    When the user taps the 90-minute chip and then presses 5
-    Then the value is 1 hour 30 minutes after the chip and 13 hours 5 minutes after the digit
+  # The keypad scenarios moved: the duration keypad was replaced by the 시간/분 wheel picker
+  # (docs/specs/wheel-dialer.feature, DurationWheelStateTest).
 
   # Which stage applies (usage against goals) is owned by core/usage/EmotionEngine (docs/specs/usage-goals.feature).
 
