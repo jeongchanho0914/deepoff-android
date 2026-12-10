@@ -27,14 +27,18 @@ enum class OverlayPresentation { FULL_LOCK, BREAK_BANNER }
 object LockSafetyDecisions {
     const val FORCE_STOP_COOLDOWN_MS = 2_000L
 
-    private val CALL_UI_PACKAGES = setOf(
-        "com.android.phone",
-        "com.samsung.android.dialer",
+    /** Screens that only exist while a call rings or is connected (a dialer also opens without one). */
+    private val IN_CALL_ONLY_PACKAGES = setOf(
         "com.samsung.android.incallui",
         "com.android.incallui",
+        "com.android.server.telecom",
+    )
+
+    private val CALL_UI_PACKAGES = IN_CALL_ONLY_PACKAGES + setOf(
+        "com.android.phone",
+        "com.samsung.android.dialer",
         "com.android.dialer",
         "com.google.android.dialer",
-        "com.android.server.telecom",
     )
 
     private val ALARM_PACKAGES = setOf(
@@ -98,6 +102,8 @@ object LockSafetyDecisions {
 
     fun isCallUiPackage(packageName: String, packages: SystemPackageSnapshot): Boolean =
         packageName in CALL_UI_PACKAGES || packageName == packages.defaultDialerPackage
+
+    fun isInCallOnlyPackage(packageName: String?): Boolean = packageName in IN_CALL_ONLY_PACKAGES
 
     fun isAlarmPackage(packageName: String, packages: SystemPackageSnapshot): Boolean =
         packageName in ALARM_PACKAGES || packageName in packages.alarmPackages

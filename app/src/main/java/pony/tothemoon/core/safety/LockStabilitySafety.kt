@@ -45,14 +45,7 @@ object LockStabilitySafety {
         5, // MODE_CALL_REDIRECT
     )
 
-    /** Screens that only exist while a call rings or is connected (unlike a dialer, which opens without one). */
-    private val IN_CALL_ONLY_PACKAGES = setOf(
-        "com.android.incallui",
-        "com.samsung.android.incallui",
-        "com.android.server.telecom",
-    )
-
-    fun isCallAudioMode(audioMode: Int?): Boolean = audioMode in CALL_AUDIO_MODES
+    private fun isCallAudioMode(audioMode: Int?): Boolean = audioMode in CALL_AUDIO_MODES
 
     /**
      * A visible dialer is not a call: the system EmergencyDialer opens with none, and marking it as one kept
@@ -63,7 +56,7 @@ object LockStabilitySafety {
      */
     fun shouldMarkPhoneCallActive(callState: Int?, explicitCallPackage: String?, audioMode: Int? = null): Boolean = when {
         callState != null -> isCallStateActive(callState)
-        isCallAudioMode(audioMode) || explicitCallPackage in IN_CALL_ONLY_PACKAGES -> true
+        isCallAudioMode(audioMode) || LockSafetyDecisions.isInCallOnlyPackage(explicitCallPackage) -> true
         else -> audioMode == null && !explicitCallPackage.isNullOrBlank()
     }
 

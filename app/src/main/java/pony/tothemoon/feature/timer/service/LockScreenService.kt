@@ -250,9 +250,18 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     private fun clearStaleCallFlagIfIdle() {
-        if (!isPhoneCallActive) return
-        val fgPkg = LockAccessibilityService.currentForegroundPackage
-        if (!currentCallInProgress() && fgPkg != null && !LockSafetyDecisions.isCallUiPackage(fgPkg, currentSystemPackages())) {
+        if (isPhoneCallActive) syncCallFlag(LockAccessibilityService.currentForegroundPackage)
+    }
+
+    private fun hasPhoneStatePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Keeps [isPhoneCallActive] true to the phone: set during a call, cleared once no call and no call screen is in front. */
+    private fun syncCallFlag(foregroundPkg: String?, callInProgress: Boolean = currentCallInProgress()) {
+        if (callInProgress) {
+            isPhoneCallActive = true
+        } else if (foregroundPkg != null && !LockSafetyDecisions.isCallUiPackage(foregroundPkg, currentSystemPackages())) {
             isPhoneCallActive = false
         }
     }
@@ -264,7 +273,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
     @Suppress("DEPRECATION")
     private fun currentCallInProgress(explicitCallPackage: String? = null): Boolean =
         LockStabilitySafety.shouldMarkPhoneCallActive(
-            callState = runCatching { telephonyManager?.callState }.getOrNull(),
+            // Checked first: without READ_PHONE_STATE getCallState throws on every 200 ms tick.
+            callState = if (hasPhoneStatePermission()) runCatching { telephonyManager?.callState }.getOrNull() else null,
             explicitCallPackage = explicitCallPackage,
             audioMode = runCatching { audioManager?.mode }.getOrNull(),
         )
@@ -632,13 +642,9 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                 }
                 val systemPackages = currentSystemPackages()
                 val callInProgress = currentCallInProgress()
-                // The loop keeps the call flag true to the phone: a call that starts inside an allowed dialer
-                // marks it (the accessibility service no longer re-asks on every dialer event).
-                if (callInProgress) {
-                    isPhoneCallActive = true
-                } else if (!LockSafetyDecisions.isCallUiPackage(topPkg, systemPackages)) {
-                    isPhoneCallActive = false
-                }
+                // A call that starts inside an allowed dialer is marked here (the accessibility service no
+                // longer re-asks on every dialer event).
+                syncCallFlag(topPkg, callInProgress)
                 val geminiAllowed = "com.google.android.apps.bard" in currentAllowedApps &&
                     topPkg == "com.google.android.googlequicksearchbox"
                 val isHelperInSession = AllowedAppSessionTracker.state != AllowedAppSessionTracker.State.LOCKED &&

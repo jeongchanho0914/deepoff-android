@@ -62,7 +62,6 @@ data class DurationWheelState(
         const val LOCK_MAX_MINUTES = 24 * 60
         const val GOAL_MAX_MINUTES = 12 * 60
         val LOCK_CHIPS = listOf(30, 60, 120, LOCK_MAX_MINUTES)
-        val DEFAULT_CHIPS = listOf(30, 60, 120)
 
         fun open(valueMinutes: Int, minMinutes: Int = 1, maxMinutes: Int = LOCK_MAX_MINUTES): DurationWheelState {
             val v = valueMinutes.coerceIn(minMinutes, maxMinutes)

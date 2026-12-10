@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +36,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -117,9 +118,10 @@ fun WheelColumn(
 ) {
     val c = DeepOff.colors
     val density = LocalDensity.current
-    val pitchPx = with(density) { ITEM_PITCH.toPx() }
-    val radiusPx = WheelMath.radius(pitchPx)
-    val reduceMotion = DeepOff.motion.reduceMotion
+    val pitchPx = remember(density) { with(density) { ITEM_PITCH.toPx() } }
+    val radiusPx = remember(pitchPx) { WheelMath.radius(pitchPx) }
+    val motion = DeepOff.motion
+    val reduceMotion = motion.reduceMotion
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val latestChange by rememberUpdatedState(onValueChange)
@@ -139,8 +141,7 @@ fun WheelColumn(
     suspend fun settleTo(target: Int, durationMs: Int) {
         val t = WheelMath.clampIndex(target, count, loop)
         goal = t
-        if (reduceMotion || durationMs <= 0) position.snapTo(t.toFloat())
-        else position.animateTo(t.toFloat(), tween(durationMs, easing = EaseOutCubic))
+        position.animateTo(t.toFloat(), motion.tween(durationMs, EaseOutCubic))
         reported = WheelMath.wrap(t, count)
         latestSettle(reported)
     }
@@ -150,7 +151,7 @@ fun WheelColumn(
     }
 
     fun moveTo(target: Int) {
-        val from = WheelMath.wrap(WheelMath.clampIndex(goal, count, loop), count)
+        val from = WheelMath.wrap(goal, count)
         val delta = if (loop) WheelMath.shortestDelta(from, target, count) else target - goal
         if (delta != 0) moveBy(delta, min(900, 260 + abs(delta) * 14))
     }
@@ -178,7 +179,23 @@ fun WheelColumn(
         if (!dragging && value != reported) moveTo(value)
     }
 
-    val shown = indexAt(position.value)
+    // Composition follows the item under the centre only; the drum motion is read in the draw phase.
+    val base by remember { derivedStateOf { position.value.roundToInt() } }
+    val shown = WheelMath.wrap(WheelMath.clampIndex(base, count, loop), count)
+    val digitBold = DeepOff.type.heroNumberLarge
+    val digitStyles = remember(digitBold) {
+        val d = digitBold.tabular().copy(
+            fontSize = 56.sp,
+            letterSpacing = (-0.045).em,
+            lineHeight = 56.sp,
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+        )
+        d.copy(fontWeight = FontWeight.Bold) to d.copy(fontWeight = FontWeight.SemiBold)
+    }
+    val labelBase = DeepOff.type.label
+    val labelStyle = remember(labelBase) {
+        labelBase.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02).em, lineHeight = 17.sp)
+    }
     Box(
         modifier
             .size(COLUMN_WIDTH, WHEEL_HEIGHT)
@@ -248,33 +265,26 @@ fun WheelColumn(
             }
             // Top and bottom fade (the mockup's mask).
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    Brush.verticalGradient(0f to Color.Transparent, 0.2f to Color.Black, 0.8f to Color.Black, 1f to Color.Transparent),
-                    blendMode = BlendMode.DstIn,
-                )
+            .drawWithCache {
+                val fade = Brush.verticalGradient(0f to Color.Transparent, 0.2f to Color.Black, 0.8f to Color.Black, 1f to Color.Transparent)
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(fade, blendMode = BlendMode.DstIn)
+                }
             },
     ) {
-        val p = position.value
-        val base = p.roundToInt()
-        val digit = DeepOff.type.heroNumberLarge.tabular().copy(
-            fontSize = 56.sp,
-            letterSpacing = (-0.045).em,
-            lineHeight = 56.sp,
-            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
-        )
         for (j in -3..3) {
             val i = base + j
-            val offset = i - p
-            val degrees = offset * WheelMath.ITEM_DEGREES
-            if ((!loop && (i < 0 || i >= count)) || abs(degrees) >= HIDE_DEGREES) continue
-            val centre = j == 0 && abs(offset) < 0.5f
+            if (!loop && (i < 0 || i >= count)) continue
+            // round(position) is the centre item, so the centre row is always j == 0.
+            val centre = j == 0
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
                     .size(ITEM_WIDTH, ITEM_PITCH)
                     .graphicsLayer {
+                        val offset = i - position.value
+                        val degrees = offset * WheelMath.ITEM_DEGREES
                         translationY = radiusPx * sin(degrees * PI / 180).toFloat()
                         // UNVERIFIED sign/units: CSS rotateX(−a) under perspective 520px; RenderNode camera units are 72 px.
                         rotationX = -degrees
@@ -282,13 +292,13 @@ fun WheelColumn(
                         val s = WheelMath.itemScale(offset) * (if (centre) pulse.value else 1f)
                         scaleX = s
                         scaleY = s
-                        alpha = WheelMath.itemAlpha(offset)
+                        alpha = if (abs(degrees) >= HIDE_DEGREES) 0f else WheelMath.itemAlpha(offset)
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     format(WheelMath.wrap(i, count)),
-                    style = digit.copy(fontWeight = if (centre) FontWeight.Bold else FontWeight.SemiBold),
+                    style = if (centre) digitStyles.first else digitStyles.second,
                     color = when {
                         !centre -> c.text3
                         valid -> c.accentText
@@ -300,7 +310,7 @@ fun WheelColumn(
         }
         Text(
             unit,
-            style = DeepOff.type.label.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02).em, lineHeight = 17.sp),
+            style = labelStyle,
             color = if (focused) c.accentText else c.text2,
             modifier = Modifier.align(Alignment.CenterStart).offset(x = LABEL_X, y = LABEL_Y),
         )
@@ -320,15 +330,15 @@ fun DurationWheel(
     onCancel: () -> Unit,
     onConfirm: (Int) -> Unit,
     note: (Int) -> String,
+    title: String,
+    chips: List<Int>,
     modifier: Modifier = Modifier,
-    title: String = "직접 정하기",
-    chips: List<Int> = DurationWheelState.DEFAULT_CHIPS,
 ) {
     val c = DeepOff.colors
     val t = DeepOff.type
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val latest by rememberUpdatedState(state)
+    val confirm = { if (state.canConfirm) onConfirm(state.totalMinutes) }
     val error = state.error
     Column(
         modifier
@@ -337,7 +347,7 @@ fun DurationWheel(
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (e.key) {
-                    Key.Enter, Key.NumPadEnter -> { if (latest.canConfirm) onConfirm(latest.totalMinutes); true }
+                    Key.Enter, Key.NumPadEnter -> { confirm(); true }
                     Key.Escape -> { onCancel(); true }
                     Key.DirectionUp -> { onUpdate { it.withHours(it.hours + 1).settled() }; true }
                     Key.DirectionDown -> { onUpdate { it.withHours(it.hours - 1).settled() }; true }
@@ -385,7 +395,7 @@ fun DurationWheel(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassButton("취소", onCancel, Modifier.weight(1f))
-            PrimaryButton("완료", { if (latest.canConfirm) onConfirm(latest.totalMinutes) }, Modifier.weight(1f), enabled = state.canConfirm)
+            PrimaryButton("완료", confirm, Modifier.weight(1f), enabled = state.canConfirm)
         }
     }
 }
@@ -402,10 +412,10 @@ fun WheelSheet(
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
     note: (Int) -> String,
-    title: String = "직접 정하기",
-    minMinutes: Int = 1,
-    maxMinutes: Int = DurationWheelState.LOCK_MAX_MINUTES,
-    chips: List<Int> = DurationWheelState.DEFAULT_CHIPS,
+    title: String,
+    minMinutes: Int,
+    maxMinutes: Int,
+    chips: List<Int>,
 ) {
     var state by remember { mutableStateOf(DurationWheelState.open(initialMinutes, minMinutes, maxMinutes)) }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -446,7 +456,7 @@ fun WheelSheet(
 private fun WheelPreview() = PreviewSurface {
     var s by remember { mutableStateOf(DurationWheelState.open(85)) }
     Box(Modifier.glass(glassStyle(solid = true), DeepOffShapes.Sheet)) {
-        DurationWheel(s, { f -> s = f(s) }, onCancel = {}, onConfirm = {}, note = { "오후 9:40까지" }, chips = DurationWheelState.LOCK_CHIPS)
+        DurationWheel(s, { f -> s = f(s) }, onCancel = {}, onConfirm = {}, note = { "오후 9:40까지" }, title = "잠글 시간", chips = DurationWheelState.LOCK_CHIPS)
     }
 }
 
@@ -454,6 +464,6 @@ private fun WheelPreview() = PreviewSurface {
 @Composable
 private fun WheelInvalidPreview() = PreviewSurface(dark = false) {
     Box(Modifier.glass(glassStyle(solid = true), DeepOffShapes.Sheet).height(520.dp)) {
-        DurationWheel(DurationWheelState(0, 0), {}, onCancel = {}, onConfirm = {}, note = { "" })
+        DurationWheel(DurationWheelState(0, 0), {}, onCancel = {}, onConfirm = {}, note = { "" }, title = "잠글 시간", chips = DurationWheelState.LOCK_CHIPS)
     }
 }

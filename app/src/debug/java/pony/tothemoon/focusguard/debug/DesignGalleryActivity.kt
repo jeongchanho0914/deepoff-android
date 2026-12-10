@@ -265,7 +265,7 @@ private fun Gallery(
                     GlassSurface(Modifier.fillMaxWidth(), shape = DeepOffShapes.Sheet, solid = true) {
                         DurationWheel(
                             s, { f -> s = f(s) }, onCancel = { s = DurationWheelState.open(85) }, onConfirm = {},
-                            note = { "${formatDuration(it)} 잠가요" }, chips = DurationWheelState.LOCK_CHIPS,
+                            note = { "${formatDuration(it)} 잠가요" }, title = "잠글 시간", chips = DurationWheelState.LOCK_CHIPS,
                         )
                     }
                     GlassButton("시트로 열기", { sheet = true }, Modifier.fillMaxWidth())
