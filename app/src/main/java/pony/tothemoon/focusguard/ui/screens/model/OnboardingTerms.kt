@@ -9,9 +9,9 @@ object OnboardingTerms {
 
     const val TITLE = "DeepOff 베타 이용 약관"
     const val SUBTITLE = "누구나 내려받아 쓸 수 있는 무료 베타예요"
-    val POINTS = listOf(
+    val POINTS: List<String> = listOf(
         "앱별 사용 기록과 그 밖의 개인 정보는 이 기기 안에만 저장해요.",
-        "로그인하면 친구 기능에 쓰는 닉네임, 집중·사용 시간 합계, 지금 상태(집중 중인지, 어떤 종류의 앱을 쓰는지)만 서버에 올려요. 앱 이름은 올리지 않아요.",
+        "${PrivacyCopy.SIGN_IN_PHRASE}. ${PrivacyCopy.UPLOAD_PHRASE}를 서버에 올려요. 앱 이름과 휴대폰 사용 시간은 올리지 않아요.",
         "아직 베타라 오류가 있을 수 있어요.",
         "궁금한 점이나 오류는 GitHub Issues로 알려 주세요.",
     )

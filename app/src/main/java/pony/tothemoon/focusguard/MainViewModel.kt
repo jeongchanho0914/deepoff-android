@@ -59,7 +59,6 @@ import pony.tothemoon.focusguard.auth.AuthUser
 import pony.tothemoon.focusguard.auth.EmailNotVerifiedException
 import pony.tothemoon.focusguard.data.RemoteControlRepository
 import pony.tothemoon.focusguard.data.RemoteControlState
-import pony.tothemoon.focusguard.social.ActivityStatus
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 import pony.tothemoon.focusguard.social.LeaderboardRepository
@@ -425,50 +424,18 @@ class MainViewModel @Inject constructor(
             List(7) { if (it == 6) todayMins.coerceIn(0, 1440) else 0 }
         }
         withContext(Dispatchers.IO) {
-            val fgPkg = if (active != null) null else resolveCurrentForegroundPackage()
-            val activityStatus = ActivityStatus.categorizePackage(
-                pkg = fgPkg,
-                isFocusing = active != null,
-            )
-
-            val dailyUsage7d = if (snapshot.dailyScreenTime7Days.size == 7) {
-                snapshot.dailyScreenTime7Days.map { it.second.coerceIn(0, 1440) }
-            } else {
-                computeDailyUsage7DaysFallback()
-            }
-            val todayUsageMins = if (snapshot.dailyScreenTime7Days.size == 7) {
-                snapshot.todayScreenTimeMinutes
-            } else {
-                dailyUsage7d.lastOrNull() ?: snapshot.todayScreenTimeMinutes
-            }
-
-            leaderboardRepository.syncMyStats(
+            leaderboardRepository.syncFocusStats(
                 uid = user.uid,
                 nickname = user.displayName,
                 todayFocusMinutes = todayMins,
-                todayUsageMinutes = todayUsageMins,
                 weekFocusMinutes = weekMins,
                 streakDays = snapshot.streakDays,
                 isFocusingNow = active != null,
                 focusStartEpochMs = active?.startWallTimeMs ?: 0L,
-                dailyUsageMinutes = dailyUsage7d,
+                focusEndsAtEpochMs = active?.let { System.currentTimeMillis() + it.remainingMillis() } ?: 0L,
                 dailyFocusMinutes = dailyFocus7d,
-                activityStatus = activityStatus,
             )
         }
-    }
-
-    private fun resolveCurrentForegroundPackage(): String? {
-        val fgPkg = AppUsageCalculator.queryForegroundPackage(context)
-            ?: AppUsageCalculator.queryForegroundPackage(context, lookbackMs = 60_000L)
-            ?: return null
-        if (fgPkg == context.packageName || fgPkg == "com.android.systemui") return null
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val defaultHomePkg = runCatching {
-            context.packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName
-        }.getOrNull()
-        if (fgPkg == defaultHomePkg || fgPkg.contains("launcher", ignoreCase = true)) return null
-        return fgPkg
     }
 
     private fun resolveAppLabel(packageName: String): String {
@@ -482,29 +449,6 @@ class MainViewModel @Inject constructor(
             val ai = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(ai).toString().trim().take(60)
         }.getOrDefault("")
-    }
-
-    private fun computeDailyUsage7DaysFallback(): List<Int> {
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
-        val now = System.currentTimeMillis()
-        val launcherPkgs = installedAppsFlow.value.map { it.packageName }.toSet()
-        return (6 downTo 0).map { offset ->
-            val d = today.minusDays(offset.toLong())
-            val dayStart = d.atStartOfDay(zone).toInstant().toEpochMilli()
-            val dayEnd = if (offset == 0) now else d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val raw = if (offset == 0) {
-                AppUsageCalculator.getTodayUsageMsMap(context, now)
-            } else {
-                AppUsageCalculator.getUsageMapForRange(context, dayStart, dayEnd)
-            }
-            val filtered = if (launcherPkgs.isNotEmpty()) {
-                raw.filterKeys { it in launcherPkgs || it == context.packageName }
-            } else {
-                raw
-            }
-            (filtered.values.sum() / 60_000L).toInt().coerceIn(0, 1440)
-        }
     }
 
     private val _authInfoMessage = MutableStateFlow<String?>(null)

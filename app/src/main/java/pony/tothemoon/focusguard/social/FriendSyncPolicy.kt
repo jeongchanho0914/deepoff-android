@@ -3,20 +3,27 @@ package pony.tothemoon.focusguard.social
 /** What one sync attempt did. */
 internal enum class FriendSyncOutcome { UPLOADED, SKIPPED_NO_FRIENDS }
 
-/** Old behaviour (red stub): uploads whether or not the user has friends. */
+/**
+ * Nothing leaves the phone unless the user has at least one friend. The friend count is read first; if that read
+ * fails the sync fails closed (no upload) and the error is returned.
+ */
 internal suspend fun syncOnlyWithFriends(
     friendCount: suspend () -> Int,
     upload: suspend () -> Unit,
 ): Result<FriendSyncOutcome> = runCatching {
-    upload()
-    FriendSyncOutcome.UPLOADED
+    if (friendCount() <= 0) {
+        FriendSyncOutcome.SKIPPED_NO_FRIENDS
+    } else {
+        upload()
+        FriendSyncOutcome.UPLOADED
+    }
 }
 
-/** Old behaviour (red stub): nothing is ever cleaned up. */
-internal val LEGACY_USAGE_FIELDS: List<String> = emptyList()
+/** Fields older apps uploaded about phone usage. They are no longer written, read or allowed by the rules. */
+internal val LEGACY_USAGE_FIELDS: List<String> =
+    listOf("todayUsageMinutes", "dailyUsageMinutes", "activityStatus", "isFocusing")
 
-internal fun legacyUsageDeletes(cleanupDone: Boolean, deleteMarker: Any): Map<String, Any> = emptyMap()
-
+/** Friends rank by focus time only: today, then this week, then streak; ties go to who is focusing, then name. */
 internal fun rankFriends(entries: List<FriendLeaderboardEntry>): List<FriendLeaderboardEntry> =
     entries.sortedWith(
         compareByDescending<FriendLeaderboardEntry> { it.todayFocusMinutes }

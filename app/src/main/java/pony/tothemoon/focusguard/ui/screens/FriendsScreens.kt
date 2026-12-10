@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pony.tothemoon.core.friendalarm.ProfileCharacter
+import pony.tothemoon.focusguard.ui.screens.model.PrivacyCopy
 import pony.tothemoon.focusguard.social.FriendLeaderboardEntry
 import pony.tothemoon.focusguard.social.FriendRequestItem
 import pony.tothemoon.focusguard.ui.components.ListDivider
@@ -340,6 +341,6 @@ fun ProfileScreen(
         ListGroup {
             ListRow(title = "알람", sub = "받은 알람과 보낸 알람", icon = { IconTile(Icons.Rounded.NotificationsNone) }, trailing = RowTrailing.Chevron, onClick = onAlarms)
         }
-        Caption("친구에게는 캐릭터, 닉네임, 오늘 집중한 시간만 보여요. 앱 이름과 사용 시간은 보이지 않아요.", center = true, modifier = Modifier.padding(top = 14.dp))
+        Caption(PrivacyCopy.FRIENDS_CAPTION, center = true, modifier = Modifier.padding(top = 14.dp))
     }
 }

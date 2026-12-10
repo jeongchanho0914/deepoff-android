@@ -57,14 +57,13 @@ service cloud.firestore {
         'weekKey', 'weekFocusMinutes', 'streakDays', 'isFocusingNow',
         'focusStartEpochMs', 'platform', 'updatedAt'
       ];
+      // Focus time and lock status only: phone usage totals (screen time, app categories) are not allowed.
       let allowed = [
         'uid', 'nickname', 'friendCode', 'todayDate', 'todayFocusMinutes',
-        'todayUsageMinutes', 'weekKey', 'weekFocusMinutes', 'streakDays',
-        'isFocusingNow', 'focusStartEpochMs', 'platform', 'updatedAt',
-        'activityStatus', 'isFocusing', 'dailyUsageMinutes', 'dailyFocusMinutes',
-        'photoBase64', 'username', 'characterId'
+        'weekKey', 'weekFocusMinutes', 'streakDays',
+        'isFocusingNow', 'focusStartEpochMs', 'focusEndsAtEpochMs', 'platform', 'updatedAt',
+        'dailyFocusMinutes', 'photoBase64', 'username', 'characterId'
       ];
-      let statuses = ['FOCUSING', 'SNS', 'VIDEO', 'GAME', 'WEB', 'STUDY', 'IDLE'];
       return data.keys().hasAll(required) && data.keys().hasOnly(allowed) &&
         validString(data.uid, 1, 128) && data.uid == uid &&
         validString(data.nickname, 1, 24) &&
@@ -79,10 +78,7 @@ service cloud.firestore {
         data.focusStartEpochMs >= 0 && data.focusStartEpochMs <= 4102444800000 &&
         data.platform in ['android', 'linux'] &&
         data.updatedAt is timestamp &&
-        (!('todayUsageMinutes' in data) || validInt(data.todayUsageMinutes, 0, 1440)) &&
-        (!('activityStatus' in data) || data.activityStatus in statuses) &&
-        (!('isFocusing' in data) || data.isFocusing is bool) &&
-        (!('dailyUsageMinutes' in data) || validDailyMinutes(data.dailyUsageMinutes)) &&
+        (!('focusEndsAtEpochMs' in data) || validInt(data.focusEndsAtEpochMs, 0, 4102444800000)) &&
         (!('dailyFocusMinutes' in data) || validDailyMinutes(data.dailyFocusMinutes)) &&
         (!('photoBase64' in data) || validString(data.photoBase64, 0, 40000)) &&
         (!('username' in data) || validLoginId(data.username)) &&

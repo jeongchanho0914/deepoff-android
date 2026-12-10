@@ -1,10 +1,12 @@
 package pony.tothemoon.focusguard.ui.screens.model
 
-/** The one sentence about what leaves the phone. App copy, the landing page and the docs must say the same thing. */
+/** What leaves the phone, in one place. App copy, the landing page and the docs must say the same thing. */
 object PrivacyCopy {
     /** The exact wording every surface repeats. */
     const val UPLOAD_PHRASE = "친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태"
 
-    /** Red stub: the old Friends caption. */
-    const val FRIENDS_CAPTION = "친구에게는 캐릭터, 닉네임, 오늘 집중한 시간만 보여요. 앱 이름과 사용 시간은 보이지 않아요."
+    /** Signing in registers the friend-search entry; it carries no activity. */
+    const val SIGN_IN_PHRASE = "로그인하면 친구 기능에서 찾을 수 있게 닉네임·친구 코드(직접 고른 캐릭터·사진 포함)를 서버에 등록해요"
+
+    const val FRIENDS_CAPTION = "${UPLOAD_PHRASE}를 올려요. 앱 이름과 휴대폰 사용 시간은 올리지 않아요."
 }

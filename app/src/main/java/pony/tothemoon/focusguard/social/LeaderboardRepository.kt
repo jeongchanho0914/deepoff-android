@@ -24,181 +24,6 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
-object ActivityStatus {
-    const val FOCUSING = "FOCUSING"
-    const val SNS = "SNS"
-    const val VIDEO = "VIDEO"
-    const val GAME = "GAME"
-    const val WEB = "WEB"
-    const val STUDY = "STUDY"
-    const val IDLE = "IDLE"
-
-    private val VALID_CODES = setOf(FOCUSING, SNS, VIDEO, GAME, WEB, STUDY, IDLE)
-
-    fun normalize(raw: String?): String {
-        val upper = raw?.trim()?.uppercase(Locale.US).orEmpty()
-        return if (upper in VALID_CODES) upper else IDLE
-    }
-
-    fun toKoreanLabel(code: String): String = when (code.trim().uppercase(Locale.US)) {
-        FOCUSING -> "집중 중"
-        SNS -> "SNS"
-        VIDEO -> "영상 시청"
-        GAME -> "게임"
-        WEB -> "웹 서핑"
-        STUDY -> "학습/업무"
-        else -> "대기 중"
-    }
-
-    /**
-     * 포그라운드 패키지명을 7개 프라이버시 안전 카테고리로만 매핑합니다.
-     * 원본 앱 이름이나 패키지명은 절대 서버에 저장·전송하지 않습니다.
-     */
-    fun categorizePackage(pkg: String?, isFocusing: Boolean): String {
-        if (isFocusing) return FOCUSING
-        val p = pkg?.trim()?.lowercase(Locale.US).orEmpty()
-        if (p.isBlank()) return IDLE
-        if (p == "pony.tothemoon.focusguard" ||
-            p == "com.android.systemui" ||
-            p.contains("launcher") ||
-            p.contains("trebuchet")
-        ) {
-            return IDLE
-        }
-
-        // VIDEO
-        if (p.startsWith("com.google.android.youtube") ||
-            p.startsWith("com.zhiliaoapp.musically") ||
-            p.startsWith("com.ss.android.ugc.trill") ||
-            p.startsWith("com.netflix.") ||
-            p.startsWith("com.disney.") ||
-            p.startsWith("tv.twitch.") ||
-            p == "com.navercorp.game.android.community" ||
-            p.startsWith("kr.co.nowcom.") ||
-            p.startsWith("net.cj.cjhv.gs.tving") ||
-            p.startsWith("kr.co.captv.pooq") ||
-            p.startsWith("com.coupang.mobile.play") ||
-            p.startsWith("com.frograms.wplay") ||
-            p.startsWith("com.bilibili.") ||
-            p.startsWith("com.nhn.android.webtoon") ||
-            p.startsWith("com.kakao.page") ||
-            p.startsWith("com.kakao.webtoon")
-        ) {
-            return VIDEO
-        }
-
-        // SNS
-        if (p.startsWith("com.instagram.") ||
-            p.startsWith("com.facebook.") ||
-            p.startsWith("com.twitter.") ||
-            p.startsWith("com.x.") ||
-            p == "com.kakao.talk" ||
-            p.startsWith("jp.naver.line") ||
-            p.startsWith("com.discord") ||
-            p.startsWith("com.reddit.") ||
-            p.startsWith("com.snapchat.") ||
-            p.startsWith("org.telegram.") ||
-            p.startsWith("com.whatsapp") ||
-            p.startsWith("com.nhn.android.navercafe") ||
-            p.startsWith("com.nhn.android.band") ||
-            p.startsWith("com.everytime.") ||
-            p.startsWith("com.teamblind.") ||
-            p.startsWith("com.pinterest")
-        ) {
-            return SNS
-        }
-
-        // GAME
-        if (p.startsWith("com.supercell.") ||
-            p.startsWith("com.riotgames.") ||
-            p.startsWith("com.nexon.") ||
-            p.startsWith("com.netmarble.") ||
-            p.startsWith("com.ncsoft.") ||
-            p.startsWith("com.com2us.") ||
-            p.startsWith("com.krafton.") ||
-            p.startsWith("com.pubg.") ||
-            p.startsWith("com.mihoyo.") ||
-            p.startsWith("com.hoyoverse.") ||
-            p.startsWith("com.mojang.") ||
-            p.startsWith("com.roblox.") ||
-            p.startsWith("com.nianticlabs.") ||
-            p.startsWith("com.ea.game") ||
-            p.startsWith("com.gameloft.") ||
-            p.startsWith("com.king.") ||
-            p.startsWith("com.blizzard.") ||
-            p.startsWith("com.valve.") ||
-            p.startsWith("com.devsisters.") ||
-            p.startsWith("com.kakaogames.") ||
-            p.startsWith("com.smilegate.") ||
-            p.startsWith("com.pearlabyss.") ||
-            p.startsWith("com.shiftup.") ||
-            p.startsWith("com.neowiz.") ||
-            p.startsWith("com.gravity.") ||
-            p.startsWith("com.bandainamcoent.") ||
-            p.startsWith("com.square_enix.") ||
-            p.startsWith("com.nintendo.") ||
-            p.startsWith("com.activision.") ||
-            p.startsWith("com.epicgames.") ||
-            p.startsWith("com.garena.") ||
-            p.startsWith("jp.konami.") ||
-            p.startsWith("com.tencent.ig") ||
-            p.contains(".game.") ||
-            p.contains(".games.")
-        ) {
-            return GAME
-        }
-
-        // WEB
-        if (p == "com.android.chrome" ||
-            p.startsWith("com.sec.android.app.sbrowser") ||
-            p.startsWith("org.mozilla.") ||
-            p.startsWith("com.microsoft.emmx") ||
-            p.startsWith("com.naver.whale") ||
-            p.startsWith("com.brave.browser") ||
-            p.startsWith("com.opera.") ||
-            p.startsWith("com.duckduckgo.") ||
-            p == "com.nhn.android.search" ||
-            p.startsWith("net.daum.android.daum") ||
-            p == "com.google.android.googlequicksearchbox"
-        ) {
-            return WEB
-        }
-
-        // STUDY
-        if (p.startsWith("notion.id") ||
-            p.startsWith("md.obsidian") ||
-            p.startsWith("com.samsung.android.app.notes") ||
-            p.startsWith("com.google.android.apps.docs") ||
-            p.startsWith("com.google.android.apps.classroom") ||
-            p.startsWith("com.microsoft.office.") ||
-            p.startsWith("com.microsoft.teams") ||
-            p == "com.slack" ||
-            p.startsWith("us.zoom.") ||
-            p.startsWith("com.ichi2.anki") ||
-            p.startsWith("com.quizlet.") ||
-            p.startsWith("com.duolingo") ||
-            p.startsWith("com.mathpresso.qanda") ||
-            p.startsWith("com.pallo.passiontimerscoped") ||
-            p.startsWith("cc.forestapp") ||
-            p.startsWith("com.ebs.") ||
-            p.startsWith("net.megastudy.") ||
-            p.startsWith("com.etoos.") ||
-            p.startsWith("com.adobe.reader") ||
-            p.startsWith("com.ridi.") ||
-            p.startsWith("com.millie.") ||
-            p.startsWith("com.kyobo.") ||
-            p.startsWith("com.github.") ||
-            p.startsWith("com.termux") ||
-            p == "com.google.android.gm" ||
-            p == "com.google.android.calendar"
-        ) {
-            return STUDY
-        }
-
-        return IDLE
-    }
-}
-
 data class FriendRequestItem(
     val fromUid: String,
     val fromUsername: String,
@@ -217,11 +42,9 @@ data class FriendLeaderboardEntry(
     val isFocusingNow: Boolean,
     val focusStartEpochMs: Long,
     val isMe: Boolean = false,
-    val todayUsageMinutes: Int = 0,
-    val dailyUsageMinutes: List<Int> = emptyList(),
     val dailyFocusMinutes: List<Int> = emptyList(),
-    val activityStatus: String = ActivityStatus.IDLE,
-    val isFocusing: Boolean = isFocusingNow,
+    /** When the running lock ends (epoch ms), 0 when the friend is not locked. */
+    val focusEndsAtEpochMs: Long = 0L,
     val username: String = "",
     val photoBase64: String = "",
     /** Stored `characterId` (null for an older app or an unknown value): friends see this character. */
@@ -309,11 +132,6 @@ class LeaderboardRepository @Inject constructor(
             val streakDays = (existing.getLong("streakDays")?.toInt() ?: 0).coerceIn(0, MAX_STREAK_DAYS)
             val isFocusingNow = existing.getBoolean("isFocusingNow") ?: false
             val focusStartEpochMs = existing.getLong("focusStartEpochMs")?.coerceIn(0L, MAX_EPOCH_MS) ?: 0L
-            val todayUsageMinutes = if (storedTodayDate == todayKey) {
-                (existing.getLong("todayUsageMinutes")?.toInt() ?: 0).coerceIn(0, MAX_TODAY_MINUTES)
-            } else 0
-            val activityStatus = if (isFocusingNow) ActivityStatus.FOCUSING else ActivityStatus.normalize(existing.getString("activityStatus"))
-            val dailyUsageMinutes = parseDailyMinutesList(existing, "dailyUsageMinutes")
             val dailyFocusMinutes = parseDailyMinutesList(existing, "dailyFocusMinutes")
             val existingUsername = existing.getString("username")?.trim().orEmpty()
             val requestedUsername = normalizeLoginId(desiredUsername.orEmpty()).takeIf(::isValidLoginId)
@@ -334,15 +152,12 @@ class LeaderboardRepository @Inject constructor(
                 friendCode = resolvedCode,
                 todayDate = todayKey,
                 todayFocusMinutes = todayMinutes,
-                todayUsageMinutes = todayUsageMinutes,
                 weekKey = weekKey,
                 weekFocusMinutes = weekMinutes,
                 streakDays = streakDays,
                 isFocusingNow = isFocusingNow,
                 focusStartEpochMs = focusStartEpochMs,
-                dailyUsageMinutes = dailyUsageMinutes,
                 dailyFocusMinutes = dailyFocusMinutes,
-                activityStatus = activityStatus,
                 username = resolvedUsername,
                 photoBase64 = photoBase64,
             )
@@ -356,7 +171,7 @@ class LeaderboardRepository @Inject constructor(
             fun buildBatch(deleteLegacyCode: Boolean, withUsername: Boolean) = db.batch().apply {
                 // A username that cannot be claimed is removed from the profile instead of blocking every write.
                 val keepUsername = withUsername && resolvedUsername != null
-                val base = withLegacyAppNameDeletes(profileData, FieldValue.delete())
+                val base = withLegacyFieldDeletes(profileData, FieldValue.delete())
                 val profileWrite = when {
                     keepUsername -> base
                     existingUsername.isNotBlank() -> base - "username" + ("username" to FieldValue.delete())
@@ -446,15 +261,6 @@ class LeaderboardRepository @Inject constructor(
             val streakDays = (existing.getLong("streakDays")?.toInt() ?: 0).coerceIn(0, MAX_STREAK_DAYS)
             val isFocusingNow = existing.getBoolean("isFocusingNow") ?: false
             val focusStartEpochMs = (existing.getLong("focusStartEpochMs") ?: 0L).coerceIn(0L, MAX_EPOCH_MS)
-            val todayUsageMinutes = if (existing.getString("todayDate") == todayKey) {
-                (existing.getLong("todayUsageMinutes")?.toInt() ?: 0).coerceIn(0, MAX_TODAY_MINUTES)
-            } else 0
-            val activityStatus = if (isFocusingNow) {
-                ActivityStatus.FOCUSING
-            } else {
-                ActivityStatus.normalize(existing.getString("activityStatus"))
-            }
-            val dailyUsageMinutes = parseDailyMinutesList(existing, "dailyUsageMinutes")
             val dailyFocusMinutes = parseDailyMinutesList(existing, "dailyFocusMinutes")
             val resolvedUsername = existing.getString("username")?.trim()?.takeIf(::isValidLoginId)
 
@@ -464,19 +270,16 @@ class LeaderboardRepository @Inject constructor(
                 friendCode = normalizedNew,
                 todayDate = todayKey,
                 todayFocusMinutes = todayMinutes,
-                todayUsageMinutes = todayUsageMinutes,
                 weekKey = weekKey,
                 weekFocusMinutes = weekMinutes,
                 streakDays = streakDays,
                 isFocusingNow = isFocusingNow,
                 focusStartEpochMs = focusStartEpochMs,
-                dailyUsageMinutes = dailyUsageMinutes,
                 dailyFocusMinutes = dailyFocusMinutes,
-                activityStatus = activityStatus,
                 username = resolvedUsername,
             )
             val batch = db.batch()
-            batch.set(userRef, withLegacyAppNameDeletes(userData, FieldValue.delete()), SetOptions.merge())
+            batch.set(userRef, withLegacyFieldDeletes(userData, FieldValue.delete()), SetOptions.merge())
             batch.set(
                 db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
                 buildPublicProfileMap(cleanUid, safeNickname, normalizedNew, existing.getString("photoBase64")),
@@ -496,32 +299,10 @@ class LeaderboardRepository @Inject constructor(
         }
     }
 
-    suspend fun syncMyStats(
-        uid: String,
-        nickname: String,
-        todayFocusMinutes: Int,
-        todayUsageMinutes: Int,
-        weekFocusMinutes: Int,
-        streakDays: Int,
-        isFocusingNow: Boolean,
-        focusStartEpochMs: Long,
-        dailyUsageMinutes: List<Int> = emptyList(),
-        dailyFocusMinutes: List<Int> = emptyList(),
-        activityStatus: String = ActivityStatus.IDLE,
-    ): Result<Unit> = syncFocusStats(
-        uid = uid,
-        nickname = nickname,
-        todayFocusMinutes = todayFocusMinutes,
-        weekFocusMinutes = weekFocusMinutes,
-        streakDays = streakDays,
-        isFocusingNow = isFocusingNow,
-        focusStartEpochMs = focusStartEpochMs,
-        todayUsageMinutes = todayUsageMinutes,
-        dailyUsageMinutes = dailyUsageMinutes,
-        dailyFocusMinutes = dailyFocusMinutes,
-        activityStatus = activityStatus,
-    )
-
+    /**
+     * Uploads focus time totals and the lock status, and only when the user has at least one friend. Phone usage
+     * (screen time, app categories) never gets here: it is not a parameter.
+     */
     suspend fun syncFocusStats(
         uid: String,
         nickname: String,
@@ -530,10 +311,8 @@ class LeaderboardRepository @Inject constructor(
         streakDays: Int,
         isFocusingNow: Boolean,
         focusStartEpochMs: Long,
-        todayUsageMinutes: Int = 0,
-        dailyUsageMinutes: List<Int> = emptyList(),
+        focusEndsAtEpochMs: Long = 0L,
         dailyFocusMinutes: List<Int> = emptyList(),
-        activityStatus: String = ActivityStatus.IDLE,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val db = firestore
             ?: return@withContext Result.failure(IllegalStateException("Firestore가 초기화되지 않았습니다."))
@@ -543,42 +322,47 @@ class LeaderboardRepository @Inject constructor(
         }
         val safeNickname = sanitizeNickname(nickname)
 
-        withProfileRepair(cleanUid, safeNickname) {
-            val friendCode = resolveFriendCodeForSync(db, cleanUid, safeNickname)
-            val userData = buildFocusSyncPayload(
-                uid = cleanUid,
-                nickname = safeNickname,
-                friendCode = friendCode,
-                todayDate = currentTodayDateKey(),
-                weekKey = currentWeekKey(),
-                todayFocusMinutes = todayFocusMinutes,
-                todayUsageMinutes = todayUsageMinutes,
-                weekFocusMinutes = weekFocusMinutes,
-                streakDays = streakDays,
-                isFocusingNow = isFocusingNow,
-                focusStartEpochMs = focusStartEpochMs,
-                dailyUsageMinutes = dailyUsageMinutes,
-                dailyFocusMinutes = dailyFocusMinutes,
-                activityStatus = activityStatus,
-                updatedAt = FieldValue.serverTimestamp(),
-                deleteMarker = FieldValue.delete(),
-            )
-            val batch = db.batch()
-            batch.set(db.collection(COLLECTION_USERS).document(cleanUid), userData, SetOptions.merge())
-            batch.set(
-                db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
-                buildPublicProfileMap(cleanUid, safeNickname, friendCode, photoBase64 = null),
-                SetOptions.merge(),
-            )
-            batch.set(
-                db.collection(COLLECTION_FRIEND_CODES).document(friendCode),
-                mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
-                SetOptions.merge(),
-            )
-            batch.commit().await()
-            Unit
-        }
+        syncOnlyWithFriends(
+            friendCount = { countFriends(db, cleanUid) },
+            upload = {
+                withProfileRepair(cleanUid, safeNickname) {
+                    val friendCode = resolveFriendCodeForSync(db, cleanUid, safeNickname)
+                    val userData = buildFocusSyncPayload(
+                        uid = cleanUid,
+                        nickname = safeNickname,
+                        friendCode = friendCode,
+                        todayDate = currentTodayDateKey(),
+                        weekKey = currentWeekKey(),
+                        todayFocusMinutes = todayFocusMinutes,
+                        weekFocusMinutes = weekFocusMinutes,
+                        streakDays = streakDays,
+                        isFocusingNow = isFocusingNow,
+                        focusStartEpochMs = focusStartEpochMs,
+                        focusEndsAtEpochMs = focusEndsAtEpochMs,
+                        dailyFocusMinutes = dailyFocusMinutes,
+                        updatedAt = FieldValue.serverTimestamp(),
+                        deleteMarker = FieldValue.delete(),
+                    )
+                    val batch = db.batch()
+                    batch.set(db.collection(COLLECTION_USERS).document(cleanUid), userData, SetOptions.merge())
+                    batch.set(
+                        db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
+                        buildPublicProfileMap(cleanUid, safeNickname, friendCode, photoBase64 = null),
+                        SetOptions.merge(),
+                    )
+                    batch.set(
+                        db.collection(COLLECTION_FRIEND_CODES).document(friendCode),
+                        mapOf("uid" to cleanUid, "nickname" to safeNickname, "updatedAt" to FieldValue.serverTimestamp()),
+                        SetOptions.merge(),
+                    )
+                    batch.commit().await()
+                }.getOrThrow()
+            },
+        ).map { }
     }
+
+    private suspend fun countFriends(db: FirebaseFirestore, uid: String): Int =
+        db.collection(COLLECTION_USERS).document(uid).collection(SUBCOLLECTION_FRIENDS).limit(1).get().await().size()
 
     /**
      * The profile's own code, never a fresh one: a new random code would orphan the old code doc and the rules
@@ -628,12 +412,9 @@ class LeaderboardRepository @Inject constructor(
             if (!snap.exists()) {
                 ensureUserProfile(cleanUid, fallbackName).getOrThrow()
             }
-            val payload = mapOf(
-                "photoBase64" to photoBase64,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
+            val payload = profileEditPayload("photoBase64", photoBase64, FieldValue.serverTimestamp(), FieldValue.delete())
             val batch = db.batch()
-            batch.set(userRef, withLegacyAppNameDeletes(payload, FieldValue.delete()), SetOptions.merge())
+            batch.set(userRef, payload, SetOptions.merge())
             batch.set(
                 db.collection(COLLECTION_PUBLIC_PROFILES).document(cleanUid),
                 mapOf(
@@ -671,7 +452,7 @@ class LeaderboardRepository @Inject constructor(
             val batch = db.batch()
             batch.set(
                 db.collection(COLLECTION_USERS).document(cleanUid),
-                mapOf("characterId" to characterId, "updatedAt" to FieldValue.serverTimestamp()),
+                profileEditPayload("characterId", characterId, FieldValue.serverTimestamp(), FieldValue.delete()),
                 SetOptions.merge(),
             )
             batch.set(
@@ -1117,13 +898,7 @@ class LeaderboardRepository @Inject constructor(
                 }
             }
 
-            entries.sortedWith(
-                compareByDescending<FriendLeaderboardEntry> { it.todayFocusMinutes }
-                    .thenByDescending { it.weekFocusMinutes }
-                    .thenByDescending { it.streakDays }
-                    .thenByDescending { it.isFocusingNow }
-                    .thenBy { it.nickname },
-            )
+            rankFriends(entries)
         }
     }
 
@@ -1153,11 +928,6 @@ class LeaderboardRepository @Inject constructor(
         } else {
             0
         }
-        val todayUsageMinutes = if (storedTodayDate == todayKey) {
-            (snap.getLong("todayUsageMinutes")?.toInt() ?: 0).coerceIn(0, MAX_TODAY_MINUTES)
-        } else {
-            0
-        }
         val weekMinutes = if (storedWeekKey == weekKey) {
             (snap.getLong("weekFocusMinutes")?.toInt() ?: 0).coerceIn(0, MAX_WEEK_MINUTES)
         } else {
@@ -1169,12 +939,7 @@ class LeaderboardRepository @Inject constructor(
         // 24시간 이상 지난 집중 플래그는 오래된 상태로 간주하여 꺼진 것으로 처리
         val isFocusingNow = rawFocusing &&
             (startEpoch == 0L || (nowMs - startEpoch) in 0L..STALE_FOCUS_WINDOW_MS)
-        val activityStatus = if (isFocusingNow) {
-            ActivityStatus.FOCUSING
-        } else {
-            ActivityStatus.normalize(snap.getString("activityStatus"))
-        }
-        val dailyUsageMinutes = parseDailyMinutesList(snap, "dailyUsageMinutes")
+        val endsAt = (snap.getLong("focusEndsAtEpochMs") ?: 0L).coerceIn(0L, MAX_EPOCH_MS)
         val dailyFocusMinutes = parseDailyMinutesList(snap, "dailyFocusMinutes")
 
         val username = snap.getString("username").orEmpty()
@@ -1191,11 +956,8 @@ class LeaderboardRepository @Inject constructor(
             isFocusingNow = isFocusingNow,
             focusStartEpochMs = if (isFocusingNow) startEpoch else 0L,
             isMe = isMe,
-            todayUsageMinutes = todayUsageMinutes,
-            dailyUsageMinutes = dailyUsageMinutes,
             dailyFocusMinutes = dailyFocusMinutes,
-            activityStatus = activityStatus,
-            isFocusing = isFocusingNow,
+            focusEndsAtEpochMs = if (isFocusingNow) endsAt else 0L,
             username = username,
             photoBase64 = photoBase64,
             characterId = snap.getString("characterId")?.takeIf(ProfileCharacter::isValidId),
@@ -1208,15 +970,12 @@ class LeaderboardRepository @Inject constructor(
         friendCode: String,
         todayDate: String,
         todayFocusMinutes: Int,
-        todayUsageMinutes: Int = 0,
         weekKey: String,
         weekFocusMinutes: Int,
         streakDays: Int,
         isFocusingNow: Boolean,
         focusStartEpochMs: Long,
-        dailyUsageMinutes: List<Int> = emptyList(),
         dailyFocusMinutes: List<Int> = emptyList(),
-        activityStatus: String = ActivityStatus.IDLE,
         username: String? = null,
         photoBase64: String? = null,
     ): Map<String, Any> = buildProfilePayload(
@@ -1225,15 +984,12 @@ class LeaderboardRepository @Inject constructor(
         friendCode = friendCode,
         todayDate = todayDate,
         todayFocusMinutes = todayFocusMinutes,
-        todayUsageMinutes = todayUsageMinutes,
         weekKey = weekKey,
         weekFocusMinutes = weekFocusMinutes,
         streakDays = streakDays,
         isFocusingNow = isFocusingNow,
         focusStartEpochMs = focusStartEpochMs,
-        dailyUsageMinutes = sanitizeDailyMinutesList(dailyUsageMinutes),
         dailyFocusMinutes = sanitizeDailyMinutesList(dailyFocusMinutes),
-        activityStatus = ActivityStatus.normalize(activityStatus),
         platform = PLATFORM_ANDROID,
         updatedAt = FieldValue.serverTimestamp(),
         username = username,
@@ -1298,17 +1054,16 @@ internal fun buildProfilePayload(
     friendCode: String,
     todayDate: String,
     todayFocusMinutes: Int,
-    todayUsageMinutes: Int,
     weekKey: String,
     weekFocusMinutes: Int,
     streakDays: Int,
     isFocusingNow: Boolean,
     focusStartEpochMs: Long,
-    dailyUsageMinutes: List<Int>,
     dailyFocusMinutes: List<Int>,
-    activityStatus: String,
     platform: String,
     updatedAt: Any,
+    /** Only the sync writes this; a profile write that leaves it null keeps whatever is stored. */
+    focusEndsAtEpochMs: Long? = null,
     username: String? = null,
     photoBase64: String? = null,
 ): Map<String, Any> = buildMap {
@@ -1317,29 +1072,35 @@ internal fun buildProfilePayload(
     put("friendCode", friendCode)
     put("todayDate", todayDate)
     put("todayFocusMinutes", todayFocusMinutes)
-    put("todayUsageMinutes", todayUsageMinutes)
     put("weekKey", weekKey)
     put("weekFocusMinutes", weekFocusMinutes)
     put("streakDays", streakDays)
     put("isFocusingNow", isFocusingNow)
     put("focusStartEpochMs", focusStartEpochMs)
-    put("dailyUsageMinutes", dailyUsageMinutes)
     put("dailyFocusMinutes", dailyFocusMinutes)
-    put("activityStatus", activityStatus)
+    if (focusEndsAtEpochMs != null) put("focusEndsAtEpochMs", focusEndsAtEpochMs)
     put("platform", platform)
     put("updatedAt", updatedAt)
     if (!username.isNullOrBlank()) put("username", username.trim())
     if (photoBase64 != null) put("photoBase64", photoBase64)
 }
 
-/** Fields older app versions uploaded; every profile write now deletes them. */
+/** App-name fields older app versions uploaded. */
 internal val LEGACY_APP_NAME_FIELDS = listOf("currentAppName", "topApps")
 
-/** [deleteMarker] is `FieldValue.delete()` in production; tests pass a plain marker object. */
-internal fun withLegacyAppNameDeletes(payload: Map<String, Any>, deleteMarker: Any): Map<String, Any> =
-    payload + LEGACY_APP_NAME_FIELDS.associateWith { deleteMarker }
+/**
+ * Every profile write deletes what older apps uploaded (app names, phone usage). It has to be every write, not
+ * once: the rules check the merged document, so a leftover field, or one an old app writes again, would make all
+ * later writes fail. [deleteMarker] is `FieldValue.delete()` in production; tests pass a plain marker object.
+ */
+internal fun withLegacyFieldDeletes(payload: Map<String, Any>, deleteMarker: Any): Map<String, Any> =
+    payload + (LEGACY_APP_NAME_FIELDS + LEGACY_USAGE_FIELDS).associateWith { deleteMarker }
 
-/** Everything `syncFocusStats` writes to `users/{uid}`: clamped numbers, category only, no app names. */
+/** A one-field profile edit (photo, character) of `users/{uid}`; it removes old fields too, or the rules refuse it. */
+internal fun profileEditPayload(field: String, value: String, updatedAt: Any, deleteMarker: Any): Map<String, Any> =
+    withLegacyFieldDeletes(mapOf(field to value, "updatedAt" to updatedAt), deleteMarker)
+
+/** Everything `syncFocusStats` writes to `users/{uid}`: clamped focus numbers and the lock status, nothing else. */
 internal fun buildFocusSyncPayload(
     uid: String,
     nickname: String,
@@ -1347,17 +1108,14 @@ internal fun buildFocusSyncPayload(
     todayDate: String,
     weekKey: String,
     todayFocusMinutes: Int,
-    todayUsageMinutes: Int,
     weekFocusMinutes: Int,
     streakDays: Int,
     isFocusingNow: Boolean,
     focusStartEpochMs: Long,
-    dailyUsageMinutes: List<Int>,
+    focusEndsAtEpochMs: Long,
     dailyFocusMinutes: List<Int>,
-    activityStatus: String,
     updatedAt: Any,
     deleteMarker: Any,
-    focusEndsAtEpochMs: Long = 0L,
 ): Map<String, Any> {
     val maxDay = 1440
     val maxWeek = 10080
@@ -1369,17 +1127,15 @@ internal fun buildFocusSyncPayload(
         friendCode = friendCode,
         todayDate = todayDate,
         todayFocusMinutes = todayFocusMinutes.coerceIn(0, maxDay),
-        todayUsageMinutes = todayUsageMinutes.coerceIn(0, maxDay),
         weekKey = weekKey,
         weekFocusMinutes = weekFocusMinutes.coerceIn(0, maxWeek),
         streakDays = streakDays.coerceIn(0, maxStreak),
         isFocusingNow = isFocusingNow,
         focusStartEpochMs = if (isFocusingNow) focusStartEpochMs.coerceIn(0L, maxEpoch) else 0L,
-        dailyUsageMinutes = dailyUsageMinutes.takeLast(7).map { it.coerceIn(0, maxDay) },
+        focusEndsAtEpochMs = if (isFocusingNow) focusEndsAtEpochMs.coerceIn(0L, maxEpoch) else 0L,
         dailyFocusMinutes = dailyFocusMinutes.takeLast(7).map { it.coerceIn(0, maxDay) },
-        activityStatus = if (isFocusingNow) ActivityStatus.FOCUSING else ActivityStatus.normalize(activityStatus),
         platform = "android",
         updatedAt = updatedAt,
     )
-    return withLegacyAppNameDeletes(payload, deleteMarker)
+    return withLegacyFieldDeletes(payload, deleteMarker)
 }
