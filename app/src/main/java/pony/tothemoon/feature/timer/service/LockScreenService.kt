@@ -636,7 +636,8 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
                     delay(100L)
                     continue
                 }
-                if (!isCall && AllowedAppSessionTracker.isTransitionFrameAllowed(topPkg)) {
+                // Within a launch grace (an allowed app, 전화, 긴급전화) the launcher frame on the way is no HOME.
+                if (AllowedAppSessionTracker.isTransitionFrameAllowed(topPkg)) {
                     delay(100L)
                     continue
                 }
@@ -760,7 +761,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         // 긴급 통화 화면이 실제로 열렸을 때만 오버레이를 숨긴다. 실행이 실패하면 잠금을 그대로 둔다.
         val started = runCatching { startActivity(targetIntent) }.isSuccess
         if (LockStabilitySafety.shouldHideOverlayAfterEmergencyDialerLaunch(started)) {
-            targetIntent.resolveActivity(packageManager)?.packageName?.let { publishDialerLaunch(it) }
+            publishDialerLaunch(targetIntent)
             hideOverlayForTemporaryPackage(dialerPackages, isCall = true)
         }
     }
@@ -779,7 +780,7 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
         }
         val started = runCatching { startActivity(intent) }.isSuccess
         if (LockStabilitySafety.shouldHideOverlayAfterEmergencyDialerLaunch(started)) {
-            intent.resolveActivity(packageManager)?.packageName?.let { publishDialerLaunch(it) }
+            publishDialerLaunch(intent)
             hideOverlayForTemporaryPackage(packages, isCall = true)
         }
     }
@@ -788,7 +789,11 @@ class LockScreenService : LifecycleService(), SavedStateRegistryOwner {
      * Like an allowed app's launch: the dialer is in front now, and the launcher frame on the way there is a
      * transition, not HOME (a dialer is no call any more, so nothing else keeps that frame from restoring).
      */
-    private fun publishDialerLaunch(dialerPackage: String) {
+    private fun publishDialerLaunch(intent: Intent) {
+        val dialerPackage = LockStabilitySafety.dialerLaunchPackage(
+            resolvedPackage = intent.resolveActivity(packageManager)?.packageName,
+            defaultDialerPackage = getSystemService(TelecomManager::class.java)?.defaultDialerPackage,
+        ) ?: return
         AllowedAppSessionTracker.startLaunchGrace(dialerPackage)
         LockAccessibilityService.currentForegroundPackage = dialerPackage
     }
