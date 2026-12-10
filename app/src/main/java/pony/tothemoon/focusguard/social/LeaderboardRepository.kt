@@ -8,6 +8,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -361,8 +362,10 @@ class LeaderboardRepository @Inject constructor(
         ).map { }
     }
 
+    /** Asks the server, not the cache: a friend who removed me while I was offline must not still count. */
     private suspend fun countFriends(db: FirebaseFirestore, uid: String): Int =
-        db.collection(COLLECTION_USERS).document(uid).collection(SUBCOLLECTION_FRIENDS).limit(1).get().await().size()
+        db.collection(COLLECTION_USERS).document(uid).collection(SUBCOLLECTION_FRIENDS)
+            .limit(1).get(Source.SERVER).await().size()
 
     /**
      * The profile's own code, never a fresh one: a new random code would orphan the old code doc and the rules
@@ -936,10 +939,8 @@ class LeaderboardRepository @Inject constructor(
         val streakDays = (snap.getLong("streakDays")?.toInt() ?: 0).coerceIn(0, MAX_STREAK_DAYS)
         val rawFocusing = snap.getBoolean("isFocusingNow") ?: false
         val startEpoch = (snap.getLong("focusStartEpochMs") ?: 0L).coerceIn(0L, MAX_EPOCH_MS)
-        // 24시간 이상 지난 집중 플래그는 오래된 상태로 간주하여 꺼진 것으로 처리
-        val isFocusingNow = rawFocusing &&
-            (startEpoch == 0L || (nowMs - startEpoch) in 0L..STALE_FOCUS_WINDOW_MS)
         val endsAt = (snap.getLong("focusEndsAtEpochMs") ?: 0L).coerceIn(0L, MAX_EPOCH_MS)
+        val isFocusingNow = isStillFocusing(rawFocusing, startEpoch, endsAt, nowMs)
         val dailyFocusMinutes = parseDailyMinutesList(snap, "dailyFocusMinutes")
 
         val username = snap.getString("username").orEmpty()
@@ -1043,7 +1044,6 @@ class LeaderboardRepository @Inject constructor(
         private const val MAX_WEEK_MINUTES = 10080
         private const val MAX_STREAK_DAYS = 3650
         private const val MAX_EPOCH_MS = 4_102_444_800_000L
-        private const val STALE_FOCUS_WINDOW_MS = 24L * 60L * 60L * 1000L
         private const val MAX_PROFILE_PHOTO_BASE64_LENGTH = 39_000
     }
 }

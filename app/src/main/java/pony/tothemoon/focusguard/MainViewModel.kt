@@ -422,7 +422,8 @@ class MainViewModel @Inject constructor(
 
     private suspend fun syncFocusStatsInternal(user: AuthUser) {
         val snapshot = uiState.value
-        val active = snapshot.activeTimer
+        // The lock status comes from the timer store itself: uiState lags behind it right after a lock starts.
+        val active = timerPreference.activeTimerFlow.first()?.takeIf { it.isActive() }
         val todayMins = snapshot.todayFocusMinutes
         val weekMins = weekFocusMinutes(snapshot)
         val dailyFocus7d = if (snapshot.dailyFocusMinutes7Days.size == 7) {

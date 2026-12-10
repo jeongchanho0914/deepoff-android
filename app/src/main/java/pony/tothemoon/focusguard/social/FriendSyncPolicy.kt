@@ -69,6 +69,14 @@ internal fun withMyLocalFocus(
     },
 )
 
-/** Red stub: today's behaviour, which never looks at the end time. */
-internal fun isStillFocusing(flag: Boolean, startMs: Long, endsAtMs: Long, nowMs: Long): Boolean =
-    flag && (startMs == 0L || (nowMs - startMs) in 0L..(24L * 60L * 60L * 1000L))
+/** How long an uploaded "focusing" flag is believed when nothing says when the lock ends. */
+private const val STALE_FOCUS_WINDOW_MS = 24L * 60L * 60L * 1000L
+
+/**
+ * Whether a stored "focusing" flag is still true. The lock's end time wins when it belongs to this lock: the
+ * phone that locked may never upload again (app closed, last friend removed).
+ */
+internal fun isStillFocusing(flag: Boolean, startMs: Long, endsAtMs: Long, nowMs: Long): Boolean {
+    val ended = endsAtMs > 0L && endsAtMs >= startMs && nowMs >= endsAtMs
+    return flag && !ended && (startMs == 0L || (nowMs - startMs) in 0L..STALE_FOCUS_WINDOW_MS)
+}
