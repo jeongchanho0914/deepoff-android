@@ -73,6 +73,8 @@ class PrivacyPermsTest {
 
     @Test
     fun `온보딩 약관은 친구가 있을 때만 올리는 항목을 그대로 말한다`() {
+        // The operator's wording, pinned: every other check compares surfaces with this constant.
+        assertEquals("친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태", PrivacyCopy.UPLOAD_PHRASE)
         val upload = OnboardingTerms.POINTS[1]
         assertTrue(upload, upload.contains(PrivacyCopy.UPLOAD_PHRASE))
         assertTrue(upload, upload.contains("서버에 올려요"))
