@@ -1297,7 +1297,6 @@ private fun DeepOffLockFace(
         }
     }
     val now = LocalTime.now()
-    val end = now.plusSeconds(remainingMs / 1000L)
     val usage = face.usage
     val today = (usage.totalMs / 60_000L).toInt()
     pony.tothemoon.focusguard.ui.screens.LockOverlayScreen(
@@ -1305,7 +1304,7 @@ private fun DeepOffLockFace(
             characterVariant = face.characterVariant,
             remainingMs = remainingMs,
             totalMs = timer.durationMs,
-            endClock = pony.tothemoon.focusguard.ui.screens.model.KoreanText.clock(end),
+            endClock = pony.tothemoon.focusguard.ui.screens.model.KoreanText.endAfter(now, remainingMs / 1000L),
             line = line,
             control = pony.tothemoon.focusguard.ui.screens.model.LockOverlayDisplay.control(face.emergency),
             waitMinutes = face.emergency.waitMinutes,

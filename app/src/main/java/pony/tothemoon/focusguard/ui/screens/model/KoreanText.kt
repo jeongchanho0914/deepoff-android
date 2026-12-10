@@ -1,6 +1,7 @@
 package pony.tothemoon.focusguard.ui.screens.model
 
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 /** Small Korean text helpers shared by the screens (pure, JVM-testable). */
 object KoreanText {
@@ -12,12 +13,16 @@ object KoreanText {
     }
 
     /** The end of a [minutes]-long span starting at [now]: "오후 9:40", or "내일 오후 1:58" past midnight. */
-    fun endAt(now: LocalTime, minutes: Int): String {
-        val crossesMidnight = now.hour * 60 + now.minute + minutes >= MINUTES_PER_DAY
-        return (if (crossesMidnight) "내일 " else "") + clock(now.plusMinutes(minutes.toLong()))
+    fun endAt(now: LocalTime, minutes: Int): String =
+        endAfter(now.truncatedTo(ChronoUnit.MINUTES), minutes * 60L)
+
+    /** The end of a running lock with [seconds] left at [now] (lock screen, home card), "내일" past midnight. */
+    fun endAfter(now: LocalTime, seconds: Long): String {
+        val crossesMidnight = now.toSecondOfDay() + seconds >= SECONDS_PER_DAY
+        return (if (crossesMidnight) "내일 " else "") + clock(now.plusSeconds(seconds))
     }
 
-    private const val MINUTES_PER_DAY = 24 * 60
+    private const val SECONDS_PER_DAY = 24 * 60 * 60
 
     /** True when the last syllable of [word] has a final consonant (받침); non-Hangul counts as none. */
     fun hasFinalConsonant(word: String): Boolean {

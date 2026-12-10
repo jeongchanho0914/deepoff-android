@@ -240,7 +240,6 @@ private fun ActiveLockHero(timer: TimerInfo, onOpen: () -> Unit) {
     var left by remember(timer) { mutableLongStateOf(timer.remainingMillis()) }
     LaunchedEffect(timer) { while (left > 0) { delay(1_000); left = timer.remainingMillis() } }
     val total = timer.durationMs.coerceAtLeast(1L)
-    val end = LocalTime.now().plusSeconds(left / 1000)
     HeroGlass(onClick = onOpen) {
         InfoChip("집중 잠금 중")
         Text(
@@ -249,7 +248,7 @@ private fun ActiveLockHero(timer: TimerInfo, onOpen: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(top = 26.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Text("${KoreanText.clock(end)}에 끝나요", style = DeepOff.type.body, color = DeepOff.colors.text2, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text("${KoreanText.endAfter(LocalTime.now(), left / 1000)}에 끝나요", style = DeepOff.type.body, color = DeepOff.colors.text2, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         ProgressLine(1f - left.toFloat() / total, Modifier.padding(top = 18.dp, start = 40.dp, end = 40.dp))
         GlassButton("계속", onOpen, Modifier.fillMaxWidth().padding(top = 26.dp))
     }
