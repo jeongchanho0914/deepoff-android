@@ -131,10 +131,13 @@ object LockStabilitySafety {
 
     /**
      * The package a 전화/긴급전화 launch gets its launch grace for. With no default dialer the intent resolves
-     * to the system chooser ("android"), which is no dialer: then the default dialer, or none.
+     * to the system chooser ("android", or "com.android.intentresolver" from Android 14), which is no dialer:
+     * then the default dialer, or none.
      */
     fun dialerLaunchPackage(resolvedPackage: String?, defaultDialerPackage: String?): String? =
-        resolvedPackage?.takeIf { it != "android" } ?: defaultDialerPackage
+        resolvedPackage?.takeIf { it !in CHOOSER_PACKAGES } ?: defaultDialerPackage
+
+    private val CHOOSER_PACKAGES = setOf("android", "com.android.intentresolver")
 
     fun shouldHideOverlayAfterEmergencyDialerLaunch(startActivitySucceeded: Boolean): Boolean =
         LockSafetyDecisions.shouldPublishForegroundPackage(startActivitySucceeded)
