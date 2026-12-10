@@ -62,7 +62,8 @@ class LockConfirmPolicyTest {
         assertEquals("휴대폰 전체", sheet.lockedValue)
         assertEquals("1.2초 꾹 누르고 30분 기다리기", sheet.earlyUnlock)
         assertEquals("1시간 30분 잠글까요?", LockConfirmPolicy.sheet(90, LockScope.WHOLE_PHONE, 0, at2040, on).title)
-        assertEquals("오전 12:10", LockConfirmPolicy.sheet(90, LockScope.WHOLE_PHONE, 0, at2040.plusHours(2), on).endTime)
+        // Past midnight the end time says 내일 (DESIGN.md Wheel picker sheet → Live line; wheel-dialer node).
+        assertEquals("내일 오전 12:10", LockConfirmPolicy.sheet(90, LockScope.WHOLE_PHONE, 0, at2040.plusHours(2), on).endTime)
     }
 
     @Test
