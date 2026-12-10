@@ -28,4 +28,9 @@
 - `EmergencySettingsStore`(DataStore `emergency_settings`): 켜짐(기본 켜짐)과 대기 길이(10·30·60분 또는 직접 5분~3시간, 기본 30분).
 - `EmergencyUnlockGate`가 `LockController.beginEmergencyWait()`(꺼져 있으면 `null`을 돌려주고 아무것도 저장하지 않음)와 `completeEmergencyUnlock()`(꺼져 있으면 대기가 끝났어도 거절)을 지켜요. 이미 시작한 대기는 시작할 때의 길이를 유지해요.
 - 긴급전화·전화·알람은 이 설정과 상관없이 늘 열려 있어요(`LockSafetyDecisions.isAlwaysAllowedPackage`는 이 설정을 받지 않아요).
-- 잠금 화면에서 길게 누르기 버튼을 숨기고 "긴급 해제를 꺼 두었어요" 한 줄을 보여 주는 UI는 `ui-screens` 노드가 `EmergencySettingsStore.settingsFlow`로 붙여요.
+- 긴급 해제가 꺼져 있으면 잠금 화면은 길게 누르기 버튼 대신 "긴급 해제를 꺼 두었어요 (설정에서 켤 수 있어요)"를 보여 줘요(`LockOverlayDisplay.control`).
+- "잠그기 전에 확인"(`confirm_before_lock`, 기본 켜짐)도 같은 저장소에 있어요. 긴급 해제가 꺼져 있으면 항상 물어보고(2초 길게 누르기, "다음부터 묻지 않기" 없음), 긴급 해제를 끄면 이 값도 다시 켜져요(`LockConfirmPolicy`).
+
+## 오늘 막은 것
+
+접근성 서비스가 막을 때마다 `BlockedTodayStore`(SharedPreferences `blocked_today`)에 시각·패키지·종류(쇼츠·릴스·클립·앱·앱 안 브라우저·사이트)를 남겨요. 오늘 것만, 최대 20개를 보관하고 홈의 "이번 주 › 막은 것"에 보여 줘요. 이 휴대폰 밖으로 나가지 않아요. 앱 안 브라우저 검사는 차단 화면의 "앱 안 브라우저에서도 막기"(`in_app_browser_block`, 기본 켜짐)를 따라요.

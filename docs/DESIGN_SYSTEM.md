@@ -72,10 +72,50 @@ adb shell am start -n pony.tothemoon.focusguard/pony.tothemoon.focusguard.debug.
 | `stage` | `0`–`4` (the large character) |
 | `sheet` | `true` opens the keypad sheet |
 
-## Compatibility layer (until the screens are rebuilt)
+## App screens (`ui/screens/`)
+
+`MainActivity` shows `DeepOffAppShell` after onboarding and sign-in: five tabs under `FloatingTabBar` (홈 · 예약 · 차단 · 친구 · 설정) and, above them, 프로필, 사용 목표, 알람 and 알람 보내기. The screen rules live in pure models under `ui/screens/model/` with JVM tests (`docs/specs/ui-screens.feature`); the composables only draw them.
+
+| Screen | File | Mockup |
+|---|---|---|
+| 홈 (card stack 사용 · 기록 · character · 잠그기, 이번 주, 막은 것) | `HomeScreen.kt`, `HomeCardsUi.kt` | `home.html` |
+| Lock-confirm sheet (before every manual lock, DESIGN.md §9) | `LockConfirmSheet.kt` | `home.html` (`.lcf`) |
+| 예약 | `ScheduleScreen.kt` (editor: the existing `ReservationEditorScreen`) | `schedule.html` |
+| 차단 (숏폼, 열어 둘 앱, app picker sheet) | `BlocksScreen.kt` | `blocks.html` |
+| 친구, 프로필 | `FriendsScreens.kt` | `friends.html`, `profile.html` |
+| 사용 목표, 알람, 알람 보내기 | `GoalsAlarmsScreens.kt` | `goals.html`, `alarms.html`, `alarm-send.html` |
+| 설정 | `SettingsScreen.kt` | `settings.html` |
+| Lock overlay and emergency wait | `LockOverlayScreens.kt` (drawn by `LockScreenService`) | `lock.html`, `emergency-wait.html` |
+| Friend alarm ring | `core/friendalarm/FriendAlarmRingActivity.kt` | `alarm-ring.html` |
+
+Older screens without a mockup stay reachable and unchanged: 설정 › 더 보기 › 통계 / 고급 설정 (`StatsTab`, `ProtectionSettingsTab`) and 차단 › 조절 버튼 (`BlockTab`: app limits, websites, keywords).
+
+The lock overlay keeps its timing, pomodoro break banner and completion screen; only the in-lock face changed. It now follows the stored theme, shows the user's character (kept on the phone by `LocalCharacter`), and hides the hold button with "긴급 해제를 꺼 두었어요 (설정에서 켤 수 있어요)" when emergency unlock is off. 긴급전화 · 전화 · 알람 are on the lock and the wait screen in every state.
+
+## Screen gallery (screenshots)
+
+Debug builds open any screen with sample data (no account needed) through `MainActivity` extras. Theme extras write the real theme settings, so the overlay follows too.
+
+```sh
+adb shell am start -n pony.tothemoon.focusguard/.MainActivity \
+  --ez sample true --es screen settings --es palette purple --es mode dark
+```
+
+| Extra | Values |
+|---|---|
+| `screen` | `home`, `week`, `schedule`, `blocks`, `blocks-apps`, `friends`, `settings`, `profile`, `goals`, `alarms`, `alarm-send`, `confirm`, `confirm-off`, `lock`, `lock-off`, `lock-wait`, `lock-ready`, `alarm-ring` |
+| `card` | `use`, `rec`, `char`, `lock` (front card on 홈) |
+| `stage` | `0`–`4` (character mood) |
+| `sample` | `true` shows sample data and skips onboarding and sign-in |
+| `palette` / `mode` | as above |
+| `shape` | `1`, `2`, `3` (잠그기 card graph) |
+
+Release builds ignore these extras (`BuildConfig.DEBUG`).
+
+## Compatibility layer (older screens)
 
 `ui/Theme.kt` keeps `FocusGuardProTheme`, `DeepOffPalette`, `LocalDeepOffPalette` and `FocusColors`, now derived from the Vermillion tokens or the user's settings.
 
 `ui/LiquidGlass.kt` is retired: its functions are thin adapters over `GlassBackdrop` and `Modifier.glass`.
 
-`MainActivity` passes the stored theme settings. The lock overlay service still uses the dark Vermillion default.
+`MainActivity`, the lock overlay and the friend alarm ring all use the stored theme settings.

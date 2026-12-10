@@ -13,6 +13,7 @@
 - [사용 시간·목표 시나리오](specs/usage-goals.feature): `core/usage/`와 `core/safety/EmergencyUnlockGateTest`의 JUnit 테스트와 같은 제목.
 - [Design system](DESIGN_SYSTEM.md): Compose tokens (3 palettes × dark/light), theme settings, fonts, glass, motion, shared components and the debug design gallery.
 - [Design system feature spec](specs/ui-foundation.feature): token, settings, keypad, emotion, tilt and stack scenarios mapped to the JUnit tests in `focusguard/ui/`.
+- [App screens spec](specs/ui-screens.feature): lock-confirm rules, home cards, lock projection, lock overlay and wait display, week view, blocked log, usage card and schedule card, mapped to the JUnit tests in `focusguard/ui/screens/model/`. Screens, files, mockups and the screenshot gallery are in [Design system](DESIGN_SYSTEM.md#app-screens-uiscreens).
 - [Testing guide / 로컬 테스트 안내](TESTING.md): the local unit-test command and the spec-to-test convention.
 
 - [프로필 캐릭터와 친구 알람](FRIEND_ALARMS.md): 캐릭터 저장, 친구에게만 보내는 알람, 푸시 없는 전달과 지연, 집중 잠금 중 울림.
