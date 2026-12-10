@@ -1,5 +1,8 @@
 package pony.tothemoon.focusguard.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -140,28 +143,40 @@ object WheelMath {
 }
 
 /**
- * Where one wheel is heading, kept apart from the number under the centre. The value a wheel follows is only
- * ever a settled value or one set from outside (a chip, a key, the 24시간 fix), never a number it passes on
- * the way: a value at the target is the wheel's own settle coming back, anything else is a new target.
- * (Following passed numbers raced the move: an older one arrived after a newer was passed and turned the
- * wheel back, so a chip stopped two items in.)
+ * Where one wheel is heading, kept apart from the number under the centre. A wheel hands its target to the
+ * owner the moment it aims (fling, tap, key, TalkBack), so the owner's value is always a target or an outside
+ * change (a chip, the 24시간 fix), never a number passed on the way. Following passed numbers raced the move:
+ * an older one arrived after a newer was passed and turned the wheel back, so a chip stopped two items in.
+ *
+ * Every aim bumps [aims]. The wheel re-checks the owner's value after each aim, even when the value did not
+ * change (the 24시간 fix can keep 00 while the wheel aimed at 20), and a check made before a newer aim does
+ * nothing: the newer aim's own check follows.
  */
 class WheelGoal(private val count: Int, private val loop: Boolean, start: Int) {
     /** The whole item the wheel is heading to; not wrapped, so a looping wheel keeps its direction. */
     var target: Int = start
         private set
 
+    /** Snapshot state, so an aim that leaves the owner's value unchanged still recomposes and re-checks. */
+    var aims: Int by mutableIntStateOf(0)
+        private set
+
+    /** The number the target shows (0 until count). */
     val value: Int get() = WheelMath.wrap(target, count)
 
     /** Aims at [index] (clamped on a wheel that does not loop) and returns the new target. */
     fun aim(index: Int): Int {
         target = WheelMath.clampIndex(index, count, loop)
+        aims++
         return target
     }
 
-    /** Items to move so the wheel shows [value]; 0 when it is already heading there. */
-    fun stepsTo(value: Int): Int =
-        if (loop) WheelMath.shortestDelta(this.value, value, count) else value - target
+    /** Items to move so the wheel shows [value]; 0 when it already heads there or [seenAims] is out of date. */
+    fun stepsTo(value: Int, seenAims: Int = aims): Int = when {
+        seenAims != aims -> 0
+        loop -> WheelMath.shortestDelta(this.value, value, count)
+        else -> value - target
+    }
 }
 
 /** `UI.dur`: 45 → "45분", 60 → "1시간", 90 → "1시간 30분". */

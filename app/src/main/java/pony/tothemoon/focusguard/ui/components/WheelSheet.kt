@@ -101,9 +101,10 @@ private val PulseEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
  * haptic) per step. Reduce motion: no fling and no pulse, release snaps to the nearest item.
  * TalkBack: an adjustable node ("2시간"), swipe up/down = one item.
  *
- * [value] is controlled and only ever a settled value: [onValueChange] reports the item under the centre
- * while moving (for live text; never feed it back as [value], see [WheelGoal]), [onSettle] where the wheel
- * came to rest; a new [value] from outside (a chip, the 24-hour fix) animates the wheel there.
+ * [value] is controlled: [onAim] hands over the item the wheel heads to the moment it aims (so a chip or
+ * 완료 during a fling acts on it), [onValueChange] reports the item under the centre while moving (live
+ * text only; never feed it back as [value], see [WheelGoal]). After each aim and on every new [value] the
+ * wheel goes to [value]: an outside change (a chip, the 24-hour fix) or the owner's correction of an aim.
  */
 @Composable
 fun WheelColumn(
@@ -114,7 +115,7 @@ fun WheelColumn(
     format: (Int) -> String,
     valid: Boolean,
     onValueChange: (Int) -> Unit,
-    onSettle: (Int) -> Unit,
+    onAim: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = DeepOff.colors
@@ -126,7 +127,7 @@ fun WheelColumn(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val latestChange by rememberUpdatedState(onValueChange)
-    val latestSettle by rememberUpdatedState(onSettle)
+    val latestAim by rememberUpdatedState(onAim)
 
     val position = remember { Animatable(value.toFloat()) }
     val pulse = remember { Animatable(1f) }
@@ -138,16 +139,16 @@ fun WheelColumn(
 
     suspend fun settleTo(target: Int, durationMs: Int) {
         val t = goal.aim(target)
+        latestAim(WheelMath.wrap(t, count))
         position.animateTo(t.toFloat(), motion.tween(durationMs, EaseOutCubic))
-        latestSettle(goal.value)
     }
 
     fun moveBy(steps: Int, durationMs: Int = 170) {
         scope.launch { settleTo(goal.target + steps, durationMs) }
     }
 
-    fun moveTo(target: Int) {
-        val delta = goal.stepsTo(target)
+    fun moveTo(target: Int, seenAims: Int = goal.aims) {
+        val delta = goal.stepsTo(target, seenAims)
         if (delta != 0) moveBy(delta, min(900, 260 + abs(delta) * 14))
     }
 
@@ -168,9 +169,11 @@ fun WheelColumn(
         }
     }
 
-    // [value] is a settled or outside value only: our own settle is already the goal, anything else moves us.
-    LaunchedEffect(value) {
-        if (!dragging) moveTo(value)
+    // Re-check [value] on every change and after every aim (read here, so an aim recomposes even when the
+    // owner keeps the value, as the 24시간 fix does); a check older than the latest aim does nothing.
+    val seenAims = goal.aims
+    LaunchedEffect(value, seenAims) {
+        if (!dragging) moveTo(value, seenAims)
     }
 
     // Composition follows the item under the centre only; the drum motion is read in the draw phase.
@@ -222,8 +225,14 @@ fun WheelColumn(
             }
             .pointerInput(count, loop, reduceMotion) {
                 detectTapGestures(
-                    // Touching a moving wheel catches it; the tap (any non-drag release) settles it.
-                    onPress = { position.stop() },
+                    // Touching a moving wheel catches it; a tap settles it, and so does a press that ends
+                    // without one (the finger slid off the column), unless a drag took over.
+                    onPress = {
+                        position.stop()
+                        if (!tryAwaitRelease() && !dragging) {
+                            scope.launch { settleTo(position.value.roundToInt(), 160) }
+                        }
+                    },
                     onTap = { offset ->
                         val k = WheelMath.tapSteps(offset.y - size.height / 2f, radiusPx)
                         scope.launch { settleTo(position.value.roundToInt() + k, if (k != 0) 240 else 160) }
@@ -314,7 +323,8 @@ fun WheelColumn(
 /**
  * The 시간/분 wheel content (DESIGN.md "Wheel picker sheet"): title, quick chips, the two wheels, a live
  * line (the caller's [note] for the numbers under the centre, or why they are invalid), 취소 / 완료.
- * [state] holds settled values only, so 완료 and the chips act on where the wheels stop or are heading.
+ * [state] holds where the wheels are heading (never a number passed on the way), so 완료 and the chips act
+ * on that even mid-fling.
  * Enter commits when valid, Esc cancels, ↑/↓ on the sheet move the hours wheel.
  */
 @Composable
@@ -372,7 +382,7 @@ fun DurationWheel(
                 format = { it.toString() },
                 valid = error == null,
                 onValueChange = { liveHours = it },
-                onSettle = { h -> onUpdate { it.withHours(h).settled() } },
+                onAim = { h -> onUpdate { it.withHours(h).settled() } },
             )
             WheelColumn(
                 value = state.minutes,
@@ -382,7 +392,7 @@ fun DurationWheel(
                 format = { it.toString().padStart(2, '0') },
                 valid = error == null,
                 onValueChange = { liveMinutes = it },
-                onSettle = { m -> onUpdate { it.withMinutes(m).settled() } },
+                onAim = { m -> onUpdate { it.withMinutes(m).settled() } },
             )
         }
         Text(
