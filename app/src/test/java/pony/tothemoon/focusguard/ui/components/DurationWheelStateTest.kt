@@ -162,6 +162,39 @@ class DurationWheelStateTest {
     }
 
     @Test
+    fun `휠이 지나가는 숫자는 고른 값을 바꾸지 않는다`() {
+        // 0:45 → 하루. Only settled or outside values reach the sheet state; the numbers passed stay live.
+        var state = DurationWheelState.open(45, maxMinutes = DurationWheelState.LOCK_MAX_MINUTES)
+        val hours = WheelGoal(state.hourCount, loop = false, start = state.hours)
+        val minutes = WheelGoal(DurationWheelState.MINUTE_COUNT, loop = true, start = state.minutes)
+        state = state.chip(1440)
+        assertEquals(24, hours.stepsTo(state.hours))
+        assertEquals(15, minutes.stepsTo(state.minutes)) // 45 → 00 forward through 59
+        hours.aim(hours.target + 24)
+        minutes.aim(minutes.target + 15)
+        // The wheels pass 1, 2 and 46, 47: the state they follow is still 24:00, so nothing turns them back.
+        assertEquals(24 * 60, state.totalMinutes)
+        assertEquals(0, hours.stepsTo(state.hours))
+        assertEquals(0, minutes.stepsTo(state.minutes))
+        // Each settle comes back as the same value: no new move.
+        state = state.withHours(hours.value).settled().withMinutes(minutes.value).settled()
+        assertEquals(24 * 60, state.totalMinutes)
+        assertEquals(0, hours.stepsTo(state.hours))
+        assertEquals(0, minutes.stepsTo(state.minutes))
+
+        // A fast fling stops at 24 with the minutes at 51: the settle fixes them to 00 and that wheel follows.
+        var flung = DurationWheelState(hours = 22, minutes = 51)
+        val m = WheelGoal(DurationWheelState.MINUTE_COUNT, loop = true, start = 51)
+        flung = flung.withHours(24).settled()
+        assertEquals(0, flung.minutes)
+        assertEquals(9, m.stepsTo(flung.minutes))
+        assertEquals(0, WheelMath.wrap(m.aim(m.target + 9), DurationWheelState.MINUTE_COUNT))
+        assertEquals(0, m.stepsTo(flung.minutes))
+        // The hour wheel never runs past its ends.
+        assertEquals(24, WheelGoal(25, loop = false, start = 20).aim(30))
+    }
+
+    @Test
     fun `휠 읽어주기는 2시간처럼 단위를 붙여 읽는다`() {
         assertEquals("2시간", WheelMath.valueText(2, "시간"))
         assertEquals("40분", WheelMath.valueText(40, "분"))
