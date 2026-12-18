@@ -4,10 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +64,7 @@ import pony.tothemoon.focusguard.ui.components.SegmentedControl
 import pony.tothemoon.focusguard.ui.components.character.Character
 import pony.tothemoon.focusguard.ui.components.character.angerShake
 import pony.tothemoon.focusguard.ui.components.formatDuration
+import pony.tothemoon.focusguard.ui.screens.model.HomeCards
 import pony.tothemoon.focusguard.ui.screens.model.KoreanText
 import pony.tothemoon.focusguard.ui.screens.model.LockChips
 import pony.tothemoon.focusguard.ui.screens.model.LockProjection
@@ -73,6 +78,30 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 private val CardPad = Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 20.dp)
+
+/**
+ * One face of the home stack. Since v18 the stage has one fixed height (the tallest face), so a shorter
+ * face lays its content out inside it — a `weight` spacer pushes a part down — and a face that grows
+ * past the stage (large font) scrolls inside the card instead of moving the pills under it. The weights
+ * still fill the stage inside the scroll: with an infinite max height a Column divides its min height
+ * (`RowColumnMeasurePolicy`: `targetSpace = if (mainAxisMax != Infinity) mainAxisMax else mainAxisMin`).
+ * The scroll is off while everything fits, so the card's own swipe keeps every drag.
+ */
+@Composable
+private fun CardFace(
+    modifier: Modifier = CardPad,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scroll = rememberScrollState()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(scroll, enabled = scroll.maxValue > 0).heightIn(min = maxHeight).then(modifier),
+            horizontalAlignment = horizontalAlignment,
+            content = content,
+        )
+    }
+}
 
 /** `.n`: the big card number, with the units in a smaller size ("1시간 30분"). */
 @Composable
@@ -160,7 +189,7 @@ private fun SplitBar(fill: Float, over: Float, height: Dp, modifier: Modifier = 
 @Composable
 fun UseCardContent(model: UsageCardModel, accessGranted: Boolean, onGoals: () -> Unit, onGrantAccess: () -> Unit) {
     val c = DeepOff.colors
-    Column(CardPad) {
+    CardFace {
         CardHead("오늘 사용") { SoftPill("목표", onClick = onGoals, chevron = true) }
         if (!accessGranted) {
             Spacer(Modifier.height(18.dp))
@@ -168,7 +197,7 @@ fun UseCardContent(model: UsageCardModel, accessGranted: Boolean, onGoals: () ->
             Text("이 휴대폰 안에서만 계산해요. 아무 데도 보내지 않아요.", style = DeepOff.type.body, color = c.text2, modifier = Modifier.padding(top = 8.dp))
             Spacer(Modifier.height(18.dp))
             PrimaryButton("권한 켜기", onGrantAccess, Modifier.fillMaxWidth())
-            return@Column
+            return@CardFace
         }
         BigDuration(model.usedMinutes, Modifier.padding(top = 14.dp), size = 58)
         Text(
@@ -189,6 +218,8 @@ fun UseCardContent(model: UsageCardModel, accessGranted: Boolean, onGoals: () ->
                 modifier = Modifier.padding(top = 16.dp).semantics { contentDescription = "오늘 ${formatDuration(model.usedMinutes)}, 목표 ${formatDuration(goal)}" },
             )
         }
+        // v18: the app list sits at the bottom of the fixed-height card.
+        Spacer(Modifier.weight(1f))
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             model.apps.forEach { app ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,7 +261,7 @@ fun RecordCardContent(days: List<DayFocus>, today: LocalDate = LocalDate.now()) 
     val firstMonday = monday.minusWeeks((weeks - 1).toLong())
     val levels = listOf(c.tile2, c.dataPeach, c.dataSalmon, c.accent, c.text)
     fun level(min: Int) = when { min <= 0 -> 0; min < 45 -> 1; min < 90 -> 2; min < 150 -> 3; else -> 4 }
-    Column(CardPad) {
+    CardFace {
         CardHead("집중 기록") { Text("최근 15주", style = DeepOff.type.label.copy(fontWeight = FontWeight.Medium), color = c.text3) }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.Bottom) {
             Text(
@@ -247,6 +278,8 @@ fun RecordCardContent(days: List<DayFocus>, today: LocalDate = LocalDate.now()) 
                 style = DeepOff.type.body, color = c.text2, modifier = Modifier.padding(bottom = 6.dp),
             )
         }
+        // v18: the grid sits at the bottom of the fixed-height card.
+        Spacer(Modifier.weight(1f))
         // Month labels over the columns, then 월~일 rows × 15 week columns.
         Row(Modifier.fillMaxWidth().padding(top = 20.dp)) {
             Spacer(Modifier.width(24.dp))
@@ -340,14 +373,16 @@ fun CharacterCardContent(
     totalMinutes: Int,
     goalMinutes: Int?,
     live: Boolean,
-    onLockNow: () -> Unit,
+    onCustomize: () -> Unit,
     stageOverride: Int? = null,
 ) {
     val c = DeepOff.colors
     val stage = stageOverride ?: emotion.stage.level
     val praise = emotion.praise && stage == 0
-    Column(CardPad.angerShake(stage), horizontalAlignment = Alignment.CenterHorizontally) {
+    CardFace(CardPad.angerShake(stage), horizontalAlignment = Alignment.CenterHorizontally) {
         CardHead(name) { MoodChip(stage, praise) }
+        // v18: the face sits in the middle of the fixed-height card, the button at the bottom.
+        Spacer(Modifier.weight(1f))
         MockCharacter(variant, box = 150.dp, stage = stage, live = live, praise = praise, modifier = Modifier.padding(top = 14.dp))
         Text(
             if (praise) "어제 목표를 지켰어요! $name${KoreanText.subjectParticle(name)} 개운하게 일어났어요" else stageLine(stage),
@@ -367,11 +402,8 @@ fun CharacterCardContent(
             }
         }
         Spacer(Modifier.weight(1f))
-        if (stage >= 2 && !praise) {
-            PrimaryButton("지금 잠그기", onLockNow, Modifier.fillMaxWidth().padding(top = 18.dp))
-        } else {
-            GlassButton("지금 잠그기", onLockNow, Modifier.fillMaxWidth().padding(top = 18.dp))
-        }
+        // v18: the same quiet button at every mood; it opens the character customize screen.
+        GlassButton(HomeCards.customizeLabel(name), onCustomize, Modifier.fillMaxWidth().padding(top = 18.dp))
     }
 }
 
@@ -408,7 +440,7 @@ fun LockCardContent(
 ) {
     val c = DeepOff.colors
     val end = KoreanText.endAt(now, minutes)
-    Column(CardPad) {
+    CardFace {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LockChips.chips(minutes, custom).forEach { chip ->
                 QuickChip(chip.label, chip.selected, onClick = { if (chip.isCustom) onCustom() else onPreset(chip.minutes) }, modifier = Modifier.weight(1f))
@@ -560,18 +592,6 @@ private fun TwoBars(p: LockProjection) {
             }
         }
     }
-}
-
-/** Card heights for the stack (the stage height follows the front card). */
-fun homeCardHeight(card: pony.tothemoon.focusguard.ui.screens.model.HomeCard, shape: HomeCardShape, usageApps: Int): Dp = when (card) {
-    pony.tothemoon.focusguard.ui.screens.model.HomeCard.LOCK -> when (shape) {
-        HomeCardShape.BAR -> 452.dp
-        HomeCardShape.TIMELINE -> 556.dp
-        HomeCardShape.TWO_BARS -> 452.dp
-    }
-    pony.tothemoon.focusguard.ui.screens.model.HomeCard.USE -> (268 + 40 * usageApps).dp
-    pony.tothemoon.focusguard.ui.screens.model.HomeCard.RECORD -> 390.dp
-    pony.tothemoon.focusguard.ui.screens.model.HomeCard.CHARACTER -> 440.dp
 }
 
 @Suppress("unused")

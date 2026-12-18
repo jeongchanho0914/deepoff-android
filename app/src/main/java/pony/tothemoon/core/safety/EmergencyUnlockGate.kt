@@ -2,7 +2,8 @@ package pony.tothemoon.core.safety
 
 /**
  * The user's emergency-unlock setting: on or off (default on) and how long the wait is
- * (presets 10 / 30 / 60 minutes or a custom 5 minutes to 3 hours, default 30).
+ * (presets 3 / 10 / 30 minutes or a custom 3 minutes to 3 hours, default 3 since v18; a value
+ * saved earlier is kept).
  * Calls, alarms and emergency numbers are never affected by this setting.
  */
 data class EmergencyUnlockSettings(
@@ -13,15 +14,18 @@ data class EmergencyUnlockSettings(
 
     companion object {
         const val DEFAULT_ENABLED = true
-        const val DEFAULT_WAIT_MINUTES = 30
-        const val MIN_WAIT_MINUTES = 5
+        const val DEFAULT_WAIT_MINUTES = 3
+        const val MIN_WAIT_MINUTES = 3
         const val MAX_WAIT_MINUTES = 180
-        val PRESET_WAIT_MINUTES = listOf(10, 30, 60)
+        val PRESET_WAIT_MINUTES = listOf(3, 10, 30)
 
         fun clampMinutes(minutes: Int): Long = minutes.coerceIn(MIN_WAIT_MINUTES, MAX_WAIT_MINUTES).toLong()
 
         /** Reads the stored values; a value never saved falls back to the default. */
-        fun fromStored(enabled: Boolean?, waitMinutes: Int?): EmergencyUnlockSettings = TODO("v18")
+        fun fromStored(enabled: Boolean?, waitMinutes: Int?): EmergencyUnlockSettings = EmergencyUnlockSettings(
+            enabled = enabled ?: DEFAULT_ENABLED,
+            waitMinutes = clampMinutes(waitMinutes ?: DEFAULT_WAIT_MINUTES).toInt(),
+        )
     }
 }
 

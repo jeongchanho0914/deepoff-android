@@ -6,13 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -89,7 +87,6 @@ fun HomeScreen(
     focusDays: List<DayFocus>,
     blocked: List<BlockedItem>,
     appLabel: (String) -> String,
-    reservations: List<ReservationRow>,
     activeTimer: TimerInfo?,
     cardShape: HomeCardShape,
     bellPip: Boolean,
@@ -104,22 +101,15 @@ fun HomeScreen(
     onGrantUsage: () -> Unit,
     onPickApps: () -> Unit,
     onLockNow: (LockChoice) -> Unit,
-    onAllReservations: () -> Unit,
-    onOpenReservation: (pony.tothemoon.core.database.ReservedLockEntity) -> Unit,
     onShowActiveLock: () -> Unit,
 ) {
     var view by rememberSaveable { mutableIntStateOf(initialView) }
     ScreenColumn {
-        Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).background(DeepOff.colors.glass2).clickable(onClick = onProfile)
-                    .semantics { contentDescription = "내 프로필" },
-                contentAlignment = Alignment.Center,
-            ) { CharacterFace(characterVariant, 32.dp) }
-            Spacer(Modifier.weight(1f))
-            SegmentedControl(listOf("지금", "이번 주"), view, { view = it }, Modifier.width(196.dp))
-            Spacer(Modifier.weight(1f))
-            PipButton(Icons.Rounded.NotificationsNone, "새 소식", bellPip, onBell)
+        // v18: no profile button on the left (the character card opens the customize screen); the
+        // 지금/이번 주 switch stays centred on the screen and the bell sits on the right.
+        Box(Modifier.fillMaxWidth().padding(bottom = 22.dp)) {
+            SegmentedControl(listOf("지금", "이번 주"), view, { view = it }, Modifier.align(Alignment.Center).width(196.dp))
+            PipButton(Icons.Rounded.NotificationsNone, "새 소식", bellPip, onBell, Modifier.align(Alignment.CenterEnd))
         }
         if (view == 0) {
             if (activeTimer != null) {
@@ -127,14 +117,8 @@ fun HomeScreen(
             } else {
                 HomeStack(
                     characterVariant, characterName, emotion, usage, goals, focusDays, cardShape, selectedAppCount,
-                    initialFront, stageOverride, focusLock, onGoals, onGrantUsage, onPickApps, onLockNow,
+                    initialFront, stageOverride, focusLock, onProfile, onGoals, onGrantUsage, onPickApps, onLockNow,
                 )
-            }
-            if (reservations.isNotEmpty()) {
-                SectionHeader("예약 잠금", note = "모두 보기", onNote = onAllReservations)
-                reservations.take(2).forEachIndexed { i, row ->
-                    ReservationCard(row, hot = i == 0 && row.lock.isEnabled, onClick = { onOpenReservation(row.lock) })
-                }
             }
         } else {
             WeekPane(usage, goals, focusDays, blocked, appLabel)
@@ -155,6 +139,7 @@ private fun HomeStack(
     initialFront: HomeCard,
     stageOverride: Int?,
     focusLock: Int,
+    onCustomize: () -> Unit,
     onGoals: () -> Unit,
     onGrantUsage: () -> Unit,
     onPickApps: () -> Unit,
@@ -183,14 +168,14 @@ private fun HomeStack(
     CardStack(
         items = order,
         state = stack,
-        cardHeight = { homeCardHeight(it, cardShape, useModel.apps.size) },
+        cardHeight = { HomeCards.cardHeightFor(it, cardShape).dp },
     ) { card, isFront ->
         when (card) {
             HomeCard.USE -> UseCardContent(useModel, usage.accessGranted, onGoals, onGrantUsage)
             HomeCard.RECORD -> RecordCardContent(focusDays)
             HomeCard.CHARACTER -> CharacterCardContent(
                 characterVariant, characterName, emotion, useModel.usedMinutes, useModel.goalMinutes,
-                live = isFront, onLockNow = { stack.bringToFront(HomeCard.LOCK) }, stageOverride = stageOverride,
+                live = isFront, onCustomize = onCustomize, stageOverride = stageOverride,
             )
             HomeCard.LOCK -> LockCardContent(
                 minutes = minutes, custom = custom, scope = scope, appCount = selectedAppCount, projection = projection,

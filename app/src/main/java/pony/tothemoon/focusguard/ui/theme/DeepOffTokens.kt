@@ -16,7 +16,7 @@ enum class PaletteId(val key: String, val label: String) {
     }
 }
 
-/** 화면 모드. The shipped app follows the system by default (PRODUCT.md). */
+/** 화면 모드. With nothing saved the app opens light (v18); 시스템 follows the phone. */
 enum class ThemeMode(val key: String, val label: String) {
     SYSTEM("system", "시스템"),
     DARK("dark", "어둡게"),

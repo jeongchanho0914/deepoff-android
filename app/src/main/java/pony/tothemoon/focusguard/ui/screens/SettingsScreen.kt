@@ -12,12 +12,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,16 +23,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Accessibility
 import androidx.compose.material.icons.rounded.AlarmOn
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.SentimentDissatisfied
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
@@ -70,6 +66,9 @@ import pony.tothemoon.focusguard.ui.components.SegmentedControl
 import pony.tothemoon.focusguard.ui.components.WheelSheet
 import pony.tothemoon.focusguard.ui.components.character.Character
 import pony.tothemoon.focusguard.ui.components.formatDuration
+import pony.tothemoon.focusguard.ui.screens.model.EmergencyWaitCopy
+import pony.tothemoon.focusguard.ui.screens.model.PermissionRow
+import pony.tothemoon.focusguard.ui.screens.model.PermissionSwitches
 import pony.tothemoon.focusguard.ui.theme.DeepOff
 import pony.tothemoon.focusguard.ui.theme.DeepOffShapes
 import pony.tothemoon.focusguard.ui.theme.HomeCardShape
@@ -80,8 +79,6 @@ import pony.tothemoon.focusguard.ui.theme.ThemeSettings
 import pony.tothemoon.focusguard.ui.theme.glass
 import pony.tothemoon.focusguard.ui.theme.glassStyle
 
-/** One permission row: granted rows show "✓ 켜짐", missing ones a 켜기 button. */
-data class PermissionRow(val key: String, val title: String, val sub: String, val granted: Boolean, val optional: Boolean = false)
 
 private fun paletteName(p: PaletteId) = when (p) {
     PaletteId.VERMILLION -> "버밀리언"
@@ -103,16 +100,12 @@ fun SettingsScreen(
     hasUpdate: Boolean,
     emergency: EmergencyUnlockSettings,
     confirmBeforeLock: Boolean,
-    dailyGoalMinutes: Int?,
-    allowedAppCount: Int,
     permissions: List<PermissionRow>,
     theme: ThemeSettings,
     onProfile: () -> Unit,
     onEmergency: (Boolean) -> Unit,
     onEmergencyWait: (Int) -> Unit,
     onConfirmBeforeLock: (Boolean) -> Unit,
-    onGoals: () -> Unit,
-    onAllowedApps: () -> Unit,
     onPermission: (String) -> Unit,
     onTheme: (ThemeSettings) -> Unit,
     onMore: () -> Unit,
@@ -148,19 +141,18 @@ fun SettingsScreen(
         ListGroup {
             ListRow(
                 title = "긴급 해제 사용",
-                sub = if (emergency.enabled) "길게 눌러 풀면 ${formatDuration(emergency.waitMinutes)} 기다려요" else "잠그면 끝날 때까지 풀 수 없어요",
+                sub = EmergencyWaitCopy.settingsSub(emergency),
                 icon = { IconTile(Icons.Rounded.LockOpen) },
                 trailing = RowTrailing.Switch(emergency.enabled, onEmergency),
                 below = {
                     AnimatedVisibility(emergency.enabled) {
                         Column(Modifier.padding(start = 68.dp, end = 16.dp, bottom = 14.dp)) {
                             Text("기다리는 시간", style = DeepOff.type.caption, color = c.text3, modifier = Modifier.padding(bottom = 8.dp))
-                            val presets = listOf(10, 30, 60)
-                            val idx = presets.indexOf(emergency.waitMinutes).let { if (it < 0) 3 else it }
+                            val presets = EmergencyUnlockSettings.PRESET_WAIT_MINUTES
                             SegmentedControl(
-                                listOf("10분", "30분", "60분", if (idx == 3) formatDuration(emergency.waitMinutes) else "직접"),
-                                idx,
-                                { if (it < 3) onEmergencyWait(presets[it]) else waitWheel = true },
+                                EmergencyWaitCopy.chipLabels(emergency.waitMinutes),
+                                EmergencyWaitCopy.selectedChip(emergency.waitMinutes),
+                                { if (it < presets.size) onEmergencyWait(presets[it]) else waitWheel = true },
                             )
                         }
                     }
@@ -173,33 +165,23 @@ fun SettingsScreen(
                 icon = { IconTile(Icons.Rounded.VerifiedUser) },
                 trailing = RowTrailing.Switch(confirmBeforeLock || !emergency.enabled) { if (emergency.enabled) onConfirmBeforeLock(it) },
             )
-            ListDivider()
-            ListRow(
-                title = "사용 목표",
-                sub = "넘길수록 캐릭터가 점점 화내요",
-                icon = { IconTile(Icons.Rounded.SentimentDissatisfied) },
-                value = dailyGoalMinutes?.let { formatDuration(it) } ?: "없음",
-                trailing = RowTrailing.Chevron,
-                onClick = onGoals,
-            )
-            ListDivider()
-            ListRow(
-                title = "잠금 중에도 열 앱",
-                sub = "전화·문자·지도처럼 꼭 필요한 앱",
-                icon = { IconTile(Icons.Rounded.Apps) },
-                value = "${allowedAppCount}개",
-                trailing = RowTrailing.Chevron,
-                onClick = onAllowedApps,
-            )
         }
 
         GroupTitle("필요한 권한")
         ListGroup {
             permissions.forEachIndexed { i, p ->
                 if (i > 0) ListDivider()
-                PermissionItem(p) { onPermission(p.key) }
+                // The switch shows the phone's real state; a tap opens the phone screen, and the row
+                // follows when the screen is read again on resume (it never flips on its own).
+                ListRow(
+                    title = p.title,
+                    sub = p.sub,
+                    icon = { IconTile(permissionIcon(p.key)) },
+                    trailing = RowTrailing.Switch(p.granted) { onPermission(p.key) },
+                )
             }
         }
+        Caption(PermissionSwitches.HELPER, Modifier.padding(start = 6.dp, top = 8.dp))
 
         GroupTitle("개인정보")
         ListGroup {
@@ -255,7 +237,7 @@ fun SettingsScreen(
         WheelSheet(
             initialMinutes = emergency.waitMinutes, onDismiss = { waitWheel = false },
             onConfirm = { onEmergencyWait(it); waitWheel = false }, title = "기다리는 시간",
-            minMinutes = 5, maxMinutes = 180, chips = listOf(5, 15, 45, 90),
+            minMinutes = EmergencyUnlockSettings.MIN_WAIT_MINUTES, maxMinutes = EmergencyUnlockSettings.MAX_WAIT_MINUTES, chips = listOf(5, 15, 20, 60),
             note = { "길게 눌러 풀면 ${formatDuration(it)} 기다려요" },
         )
     }
@@ -268,6 +250,7 @@ private fun permissionIcon(key: String) = when (key) {
     "alarm" -> Icons.Rounded.AlarmOn
     "phone" -> Icons.Rounded.Call
     "battery" -> Icons.Rounded.BatteryChargingFull
+    "shizuku" -> Icons.Rounded.Lock
     else -> Icons.Rounded.Shield
 }
 
@@ -326,33 +309,5 @@ private fun ShapeCard(s: HomeCardShape, selected: Boolean, modifier: Modifier, o
             }
         }
         Text(shapeName(s), style = DeepOff.type.label.copy(fontSize = 13.sp), color = c.text, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
-    }
-}
-
-@Composable
-private fun PermissionItem(p: PermissionRow, onClick: () -> Unit) {
-    val c = DeepOff.colors
-    Row(
-        Modifier.fillMaxWidth().then(if (p.granted) Modifier else Modifier.clickable(onClick = onClick))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconTile(permissionIcon(p.key))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(p.title, style = DeepOff.type.rowTitle, color = c.text)
-            Text(p.sub, style = DeepOff.type.rowSub, color = c.text3)
-        }
-        if (p.granted) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Check, null, tint = c.text2, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("켜짐", style = DeepOff.type.label, color = c.text2)
-            }
-        } else {
-            Box(
-                Modifier.clip(DeepOffShapes.Pill).background(if (p.optional) c.tile2 else c.accent)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-            ) { Text("켜기", style = DeepOff.type.label.copy(fontWeight = FontWeight.Bold), color = if (p.optional) c.text else c.onAccent) }
-        }
     }
 }

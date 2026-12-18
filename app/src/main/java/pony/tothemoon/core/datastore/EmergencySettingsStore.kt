@@ -24,7 +24,7 @@ private val Context.emergencyDataStore: DataStore<Preferences> by preferencesDat
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-/** Emergency unlock on/off (default on) and the wait length in minutes (default 30, 5 to 180). */
+/** Emergency unlock on/off (default on) and the wait length in minutes (default 3, 3 to 180; a saved value is kept). */
 @Singleton
 class EmergencySettingsStore @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -41,12 +41,7 @@ class EmergencySettingsStore @Inject constructor(
     }
 
     val settingsFlow: Flow<EmergencyUnlockSettings> = context.emergencyDataStore.data.map { prefs ->
-        EmergencyUnlockSettings(
-            enabled = prefs[enabledKey] ?: EmergencyUnlockSettings.DEFAULT_ENABLED,
-            waitMinutes = EmergencyUnlockSettings.clampMinutes(
-                prefs[waitMinutesKey] ?: EmergencyUnlockSettings.DEFAULT_WAIT_MINUTES,
-            ).toInt(),
-        )
+        EmergencyUnlockSettings.fromStored(enabled = prefs[enabledKey], waitMinutes = prefs[waitMinutesKey])
     }
 
     override suspend fun current(): EmergencyUnlockSettings = settingsFlow.first()
@@ -59,7 +54,7 @@ class EmergencySettingsStore @Inject constructor(
         }
     }
 
-    /** Stores [minutes] clamped to 5 minutes through 3 hours. */
+    /** Stores [minutes] clamped to 3 minutes through 3 hours. */
     suspend fun setWaitMinutes(minutes: Int) {
         context.emergencyDataStore.edit { it[waitMinutesKey] = EmergencyUnlockSettings.clampMinutes(minutes).toInt() }
     }
