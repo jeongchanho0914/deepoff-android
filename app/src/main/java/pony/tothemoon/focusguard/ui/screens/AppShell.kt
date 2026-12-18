@@ -59,7 +59,13 @@ import pony.tothemoon.focusguard.ui.ReservationEditorScreen
 import pony.tothemoon.focusguard.ui.StatsTab
 import pony.tothemoon.focusguard.ui.components.FloatingTabBar
 import pony.tothemoon.focusguard.ui.components.ToastItem
-import pony.tothemoon.focusguard.ui.screens.model.HomeCard
+import pony.tothemoon.focusguard.ui.screens.model.HomeCards
+import pony.tothemoon.focusguard.ui.screens.model.PermissionRow
+import pony.tothemoon.focusguard.ui.screens.model.PermissionScreen
+import pony.tothemoon.focusguard.ui.screens.model.PermissionStatus
+import pony.tothemoon.focusguard.ui.screens.model.PermissionSwitches
+import pony.tothemoon.feature.timer.service.ShizukuConnectionStatus
+import pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
 import pony.tothemoon.focusguard.ui.screens.model.KoreanText
 import pony.tothemoon.focusguard.ui.screens.model.LockConfirmPolicy
 import pony.tothemoon.focusguard.ui.screens.model.LockOverlayDisplay
@@ -276,14 +282,13 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
                         0 -> HomeScreen(
                             characterVariant = character.ordinal, characterName = character.koreanName, emotion = emotion,
                             usage = usage, goals = goals, focusDays = focusDays, blocked = blocked, appLabel = appLabel,
-                            reservations = reservations, activeTimer = if (sample) null else state.activeTimer,
+                            activeTimer = if (sample) null else state.activeTimer,
                             cardShape = theme.homeCardShape, bellPip = received.isNotEmpty() || requests.isNotEmpty(),
-                            selectedAppCount = lockApps.size, initialFront = debug?.card ?: HomeCard.LOCK,
+                            selectedAppCount = lockApps.size, initialFront = debug?.card ?: HomeCards.all.first(),
                             stageOverride = debug?.stage, focusLock = focusLock, initialView = if (debug?.screen == "week") 1 else 0,
                             onProfile = { routes.add(SubRoute.PROFILE) }, onBell = { routes.add(SubRoute.ALARMS) },
                             onGoals = { routes.add(SubRoute.GOALS) }, onGrantUsage = { UsageAccess.openSettings(context) },
                             onPickApps = { pickingLockApps = true }, onLockNow = ::requestLock,
-                            onAllReservations = { tab = 1 }, onOpenReservation = { editing = it },
                             onShowActiveLock = { main.refreshPermissions() },
                         )
                         1 -> ScheduleScreen(reservations, nextLabel, onOpen = { editing = it }, onAdd = { newReservation = true })
@@ -302,18 +307,22 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
                             onSendAlarm = { alarmTarget = it?.uid; routes.add(SubRoute.ALARM_SEND) },
                             onDismissNews = { dismissedNews = dismissedNews + it.id },
                         )
-                        else -> SettingsScreen(
-                            me = me, versionName = BuildConfig.VERSION_NAME, hasUpdate = updateState.hasUpdate,
-                            emergency = emergency, confirmBeforeLock = confirmBeforeLock, dailyGoalMinutes = goals.sanitized().dailyTotalMinutes,
-                            allowedAppCount = state.settings.allowedApps.size,
-                            permissions = remember(permTick, state.permissions) { permissionRows(context, state.permissions.accessibility, state.permissions.overlay, state.permissions.usageStats) },
-                            theme = theme, onProfile = { routes.add(SubRoute.PROFILE) },
-                            onEmergency = screens::setEmergencyEnabled, onEmergencyWait = screens::setEmergencyWait,
-                            onConfirmBeforeLock = screens::setConfirmBeforeLock, onGoals = { routes.add(SubRoute.GOALS) },
-                            onAllowedApps = { tab = 2 }, onPermission = { openPermission(context, it) },
-                            onTheme = screens::setTheme, onMore = { routes.add(SubRoute.ADVANCED) }, onStats = { routes.add(SubRoute.STATS) },
-                            onUpdate = { main.checkForAppUpdate(silent = false, force = true) }, onSignOut = { main.signOut() },
-                        )
+                        else -> {
+                            val permissionState = remember(permTick, state.permissions) {
+                                permissionStatus(context, state.permissions.accessibility, state.permissions.overlay, state.permissions.usageStats)
+                            }
+                            SettingsScreen(
+                                me = me, versionName = BuildConfig.VERSION_NAME, hasUpdate = updateState.hasUpdate,
+                                emergency = emergency, confirmBeforeLock = confirmBeforeLock,
+                                permissions = remember(permissionState) { PermissionSwitches.rows(permissionState) },
+                                theme = theme, onProfile = { routes.add(SubRoute.PROFILE) },
+                                onEmergency = screens::setEmergencyEnabled, onEmergencyWait = screens::setEmergencyWait,
+                                onConfirmBeforeLock = screens::setConfirmBeforeLock,
+                                onPermission = { row -> openPermission(context, row, permissionState.shizuku) { permTick++ } },
+                                onTheme = screens::setTheme, onMore = { routes.add(SubRoute.ADVANCED) }, onStats = { routes.add(SubRoute.STATS) },
+                                onUpdate = { main.checkForAppUpdate(silent = false, force = true) }, onSignOut = { main.signOut() },
+                            )
+                        }
                     }
                 }
             }
@@ -410,31 +419,33 @@ private fun ReservationEditor(main: MainViewModel, state: pony.tothemoon.focusgu
     )
 }
 
-private fun permissionRows(context: Context, accessibility: Boolean, overlay: Boolean, usage: Boolean): List<PermissionRow> {
-    val pkg = context.packageName
-    val exact = Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-    val battery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(pkg)
-    val phone = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-    return listOf(
-        PermissionRow("accessibility", "접근성 서비스", "숏폼과 앱을 알아보고 막아요", accessibility),
-        PermissionRow("overlay", "다른 앱 위에 표시", "잠금 화면을 띄워요", overlay),
-        PermissionRow("usage", "사용 기록 접근", "오늘 쓴 시간을 이 휴대폰 안에서 계산해요", usage),
-        PermissionRow("alarm", "정확한 알람", "예약 잠금과 친구 알람을 제때 울려요", exact),
-        PermissionRow("phone", "전화 권한", "통화 중에는 잠금 화면을 잠시 비켜요", phone),
-        PermissionRow("battery", "배터리 최적화 예외", "잠금이 꺼지지 않게 해요", battery),
-    )
-}
+/** The phone's permission state, read fresh (on every resume via `permTick`). */
+private fun permissionStatus(context: Context, accessibility: Boolean, overlay: Boolean, usage: Boolean) = PermissionStatus(
+    accessibility = accessibility,
+    overlay = overlay,
+    usage = usage,
+    exactAlarm = Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms(),
+    phone = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED,
+    battery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
+    shizuku = ShizukuGrayscaleController.getConnectionStatus(context),
+)
 
-private fun openPermission(context: Context, key: String) {
+/** Opens the phone screen for a permission switch ([PermissionSwitches.screen]); [onChanged] re-reads the rows. */
+private fun openPermission(context: Context, row: PermissionRow, shizuku: ShizukuConnectionStatus, onChanged: () -> Unit) {
     val pkg = Uri.parse("package:${context.packageName}")
-    val intent = when (key) {
-        "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
-        "usage" -> { UsageAccess.openSettings(context); return }
-        "alarm" -> if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg) else return
-        "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)
-        "phone" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
-        else -> return
+    val intent = when (PermissionSwitches.screen(row.key, row.granted, Build.VERSION.SDK_INT, shizuku) ?: return) {
+        PermissionScreen.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        PermissionScreen.OVERLAY -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
+        PermissionScreen.USAGE_ACCESS -> { UsageAccess.openSettings(context); return }
+        PermissionScreen.EXACT_ALARM -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
+        PermissionScreen.APP_DETAILS -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+        PermissionScreen.BATTERY_REQUEST -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)
+        PermissionScreen.BATTERY_LIST -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        PermissionScreen.SHIZUKU_PERMISSION -> {
+            ShizukuGrayscaleController.requestShizukuPermission { android.os.Handler(android.os.Looper.getMainLooper()).post(onChanged) }
+            return
+        }
+        PermissionScreen.SHIZUKU_APP -> { ShizukuGrayscaleController.openShizukuOrInstall(context); return }
     }
     runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }

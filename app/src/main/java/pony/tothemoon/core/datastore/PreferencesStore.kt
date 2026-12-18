@@ -27,7 +27,6 @@ import pony.tothemoon.focusguard.core.time.BootSession
 import pony.tothemoon.core.safety.EmergencyWait
 import pony.tothemoon.focusguard.core.time.ElapsedCheckpoint
 import pony.tothemoon.focusguard.ui.theme.HomeCardShape
-import pony.tothemoon.focusguard.ui.theme.PaletteId
 import pony.tothemoon.focusguard.ui.theme.StoredThemeSettings
 import pony.tothemoon.focusguard.ui.theme.ThemeMode
 import pony.tothemoon.focusguard.ui.theme.ThemeSettings
@@ -377,8 +376,8 @@ class AppSettingPreference @Inject constructor(
     suspend fun setThemeSettings(settings: ThemeSettings) {
         val stored = ThemeSettingsCodec.encode(settings)
         context.appSettingDataStore.edit {
-            it[Keys.THEME_PALETTE] = stored.palette ?: PaletteId.VERMILLION.key
-            it[Keys.THEME_MODE] = stored.mode ?: ThemeMode.SYSTEM.key
+            it[Keys.THEME_PALETTE] = stored.palette ?: ThemeSettings().palette.key
+            it[Keys.THEME_MODE] = stored.mode ?: ThemeSettings().mode.key
             it[Keys.HOME_CARD_SHAPE] = stored.homeCardShape ?: HomeCardShape.BAR.number
             it[Keys.REDUCE_TRANSPARENCY] = stored.reduceTransparency ?: false
         }

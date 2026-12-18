@@ -150,8 +150,8 @@ fun BackTitle(title: String, onBack: () -> Unit, centered: Boolean = false, trai
 
 /** Round glass button with an accent dot (`.cbtn .pip`). */
 @Composable
-fun PipButton(icon: ImageVector, description: String, pip: Boolean, onClick: () -> Unit) {
-    Box {
+fun PipButton(icon: ImageVector, description: String, pip: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier) {
         RoundGlassButton(icon, description, onClick)
         if (pip) {
             Box(

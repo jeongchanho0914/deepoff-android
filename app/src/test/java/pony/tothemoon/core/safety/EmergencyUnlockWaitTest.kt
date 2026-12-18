@@ -19,8 +19,10 @@ class EmergencyUnlockWaitTest {
         const val BOOT = 7
     }
 
+    // These tests check the wait mechanics with a 30-minute wait; the default length (3 minutes since
+    // v18) is checked in EmergencyUnlockGateTest and SettingsV18Test.
     private fun begin(existing: EmergencyWait? = null) =
-        EmergencyUnlockPolicy.begin(existing, WALL, ELAPSED, BOOT)
+        EmergencyUnlockPolicy.begin(existing, WALL, ELAPSED, BOOT, durationMs = 30 * MINUTE)
 
     private fun state(wait: EmergencyWait?, afterMs: Long, wallShiftMs: Long = afterMs, boot: Int = BOOT, elapsedBase: Long = ELAPSED + afterMs) =
         EmergencyUnlockPolicy.stateOf(wait, WALL + wallShiftMs, elapsedBase, boot)

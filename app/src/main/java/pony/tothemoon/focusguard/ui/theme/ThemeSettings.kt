@@ -6,8 +6,9 @@ package pony.tothemoon.focusguard.ui.theme
  * [LocalThemeSettings].
  */
 data class ThemeSettings(
-    val palette: PaletteId = PaletteId.VERMILLION,
-    val mode: ThemeMode = ThemeMode.SYSTEM,
+    /** v18: with nothing saved the app opens light with the deep purple theme; a saved choice wins. */
+    val palette: PaletteId = PaletteId.PURPLE,
+    val mode: ThemeMode = ThemeMode.LIGHT,
     val homeCardShape: HomeCardShape = HomeCardShape.BAR,
     /** Solid glass instead of blur, independent of the API level (accessibility / preference). */
     val reduceTransparency: Boolean = false,

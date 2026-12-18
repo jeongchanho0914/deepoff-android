@@ -50,7 +50,7 @@ sealed interface EmergencyUnlockState {
 /** Press and hold for [HOLD_MS], wait [WAIT_MS] (or the user's setting), then the lock can be ended early (and counts as broken). */
 object EmergencyUnlockPolicy {
     const val HOLD_MS = 1_200L
-    const val WAIT_MS = 30L * 60L * 1000L
+    const val WAIT_MS = EmergencyUnlockSettings.DEFAULT_WAIT_MINUTES * 60_000L
 
     fun isHoldComplete(heldMs: Long): Boolean = heldMs >= HOLD_MS
 

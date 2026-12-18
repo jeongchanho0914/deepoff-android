@@ -35,12 +35,12 @@ class EmergencyUnlockGateTest {
     private fun later(ms: Long) { moment = moment.copy(wallMs = moment.wallMs + ms, elapsedMs = moment.elapsedMs + ms) }
 
     @Test
-    fun emergencyUnlockDefaultsToOnWithThirtyMinutes() {
+    fun emergencyUnlockDefaultsToOnWithThreeMinutes() {
         val s = EmergencyUnlockSettings()
         assertTrue(s.enabled)
-        assertEquals(30, s.waitMinutes)
-        assertEquals(30 * minute, s.waitMs)
-        assertEquals(listOf(10, 30, 60), EmergencyUnlockSettings.PRESET_WAIT_MINUTES)
+        assertEquals(3, s.waitMinutes)
+        assertEquals(3 * minute, s.waitMs)
+        assertEquals(listOf(3, 10, 30), EmergencyUnlockSettings.PRESET_WAIT_MINUTES)
     }
 
     @Test
@@ -63,12 +63,12 @@ class EmergencyUnlockGateTest {
     }
 
     @Test
-    fun customWaitIsClampedToFiveMinutesThroughThreeHours() {
-        assertEquals(5 * minute, EmergencyUnlockSettings(waitMinutes = 1).waitMs)
+    fun customWaitIsClampedToThreeMinutesThroughThreeHours() {
+        assertEquals(3 * minute, EmergencyUnlockSettings(waitMinutes = 1).waitMs)
         assertEquals(180 * minute, EmergencyUnlockSettings(waitMinutes = 500).waitMs)
-        assertEquals(5L, EmergencyUnlockSettings.clampMinutes(5))
+        assertEquals(3L, EmergencyUnlockSettings.clampMinutes(3))
         assertEquals(180L, EmergencyUnlockSettings.clampMinutes(180))
-        assertEquals(5L, EmergencyUnlockSettings.clampMinutes(4))
+        assertEquals(3L, EmergencyUnlockSettings.clampMinutes(2))
         assertEquals(180L, EmergencyUnlockSettings.clampMinutes(181))
     }
 
