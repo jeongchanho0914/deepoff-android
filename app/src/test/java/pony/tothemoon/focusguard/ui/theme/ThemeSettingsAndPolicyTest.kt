@@ -11,10 +11,10 @@ class ThemeSettingsAndPolicyTest {
     private val empty = StoredThemeSettings(null, null, null, null, null)
 
     @Test
-    fun `theme settings default to vermillion, system mode and card shape 1`() {
+    fun `theme settings default to deep purple, light mode and card shape 1`() {
         val s = ThemeSettingsCodec.decode(empty)
-        assertEquals(PaletteId.VERMILLION, s.palette)
-        assertEquals(ThemeMode.SYSTEM, s.mode)
+        assertEquals(PaletteId.PURPLE, s.palette)
+        assertEquals(ThemeMode.LIGHT, s.mode)
         assertEquals(1, s.homeCardShape.number)
         assertFalse(s.reduceTransparency)
     }
@@ -33,8 +33,8 @@ class ThemeSettingsAndPolicyTest {
     @Test
     fun `unknown stored values fall back to defaults`() {
         val s = ThemeSettingsCodec.decode(StoredThemeSettings("neon", "sepia", 9, null))
-        assertEquals(PaletteId.VERMILLION, s.palette)
-        assertEquals(ThemeMode.SYSTEM, s.mode)
+        assertEquals(PaletteId.PURPLE, s.palette)
+        assertEquals(ThemeMode.LIGHT, s.mode)
         assertEquals(HomeCardShape.BAR, s.homeCardShape)
     }
 
