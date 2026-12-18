@@ -31,18 +31,18 @@ class EmergencyUnlockWaitTest {
     }
 
     @Test
-    fun holdForThresholdStartsThirtyMinuteWait() {
+    fun holdForThresholdStartsThreeMinuteWait() {
         assertTrue(EmergencyUnlockPolicy.isHoldComplete(1_200L))
         val wait = begin()
-        assertEquals(30 * MINUTE, wait.durationMs)
-        assertEquals(EmergencyUnlockState.Waiting(30 * MINUTE), state(wait, 0L))
+        assertEquals(3 * MINUTE, wait.durationMs)
+        assertEquals(EmergencyUnlockState.Waiting(3 * MINUTE), state(wait, 0L))
     }
 
     @Test
-    fun waitCountsDownAndUnlocksOnlyAfterThirtyMinutes() {
+    fun waitCountsDownAndUnlocksOnlyAfterThreeMinutes() {
         val wait = begin()
-        assertEquals(EmergencyUnlockState.Waiting(SECOND), state(wait, 30 * MINUTE - SECOND))
-        assertEquals(EmergencyUnlockState.Ready, state(wait, 30 * MINUTE))
+        assertEquals(EmergencyUnlockState.Waiting(SECOND), state(wait, 3 * MINUTE - SECOND))
+        assertEquals(EmergencyUnlockState.Ready, state(wait, 3 * MINUTE))
     }
 
     @Test

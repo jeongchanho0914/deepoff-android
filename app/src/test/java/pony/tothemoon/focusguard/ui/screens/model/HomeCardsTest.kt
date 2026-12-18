@@ -6,24 +6,25 @@ import org.junit.Test
 
 class HomeCardsTest {
     @Test
-    fun `home cards are use, record, character and lock with lock in front by default`() {
-        assertEquals(listOf(HomeCard.USE, HomeCard.RECORD, HomeCard.CHARACTER, HomeCard.LOCK), HomeCards.all)
-        assertEquals(HomeCard.LOCK, HomeCards.order().first())
-        assertEquals(listOf(HomeCard.LOCK, HomeCard.USE, HomeCard.RECORD, HomeCard.CHARACTER), HomeCards.order())
+    fun `home faces are ordered character, use, record, lock and open on the character`() {
+        assertEquals(listOf(HomeCard.CHARACTER, HomeCard.USE, HomeCard.RECORD, HomeCard.LOCK), HomeCards.all)
+        assertEquals(HomeCard.CHARACTER, HomeCards.order().first())
+        // Pill order = stack order.
+        assertEquals(HomeCards.all, HomeCards.order())
     }
 
     @Test
     fun `a requested front card rotates the stack without reordering it`() {
         assertEquals(
-            listOf(HomeCard.RECORD, HomeCard.CHARACTER, HomeCard.LOCK, HomeCard.USE),
+            listOf(HomeCard.RECORD, HomeCard.LOCK, HomeCard.CHARACTER, HomeCard.USE),
             HomeCards.order(HomeCards.fromKey("rec") ?: HomeCard.LOCK),
         )
         assertEquals(null, HomeCards.fromKey("nope"))
     }
 
     @Test
-    fun `the character tab is named after the chosen character`() {
-        assertEquals(listOf("사용", "기록", "주홍이", "잠그기"), HomeCards.tabLabels("주홍이"))
+    fun `the first pill is named after the chosen character`() {
+        assertEquals(listOf("주홍이", "사용", "기록", "잠그기"), HomeCards.tabLabels("주홍이"))
     }
 
     @Test
