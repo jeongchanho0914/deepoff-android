@@ -21,10 +21,15 @@ data class EmergencyUnlockSettings(
 
         fun clampMinutes(minutes: Int): Long = minutes.coerceIn(MIN_WAIT_MINUTES, MAX_WAIT_MINUTES).toLong()
 
+        /** The default before v18. */
         const val PRE_V18_DEFAULT_WAIT_MINUTES = 30
 
-        /** The wait to save once on update (skeleton). */
-        fun waitToKeepOnUpdate(storedWait: Int?, updatedFromOlderVersion: Boolean): Int? = TODO("v18 review")
+        /**
+         * The 3-minute default is for new installs. An install updated from an older version that never
+         * saved a wait has been waiting the old default, so that value is saved once; anything else is kept.
+         */
+        fun waitToKeepOnUpdate(storedWait: Int?, updatedFromOlderVersion: Boolean): Int? =
+            if (storedWait == null && updatedFromOlderVersion) PRE_V18_DEFAULT_WAIT_MINUTES else null
 
         /** Reads the stored values; a value never saved falls back to the default. */
         fun fromStored(enabled: Boolean?, waitMinutes: Int?): EmergencyUnlockSettings = EmergencyUnlockSettings(

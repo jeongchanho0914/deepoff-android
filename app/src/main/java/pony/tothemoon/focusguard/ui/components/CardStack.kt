@@ -170,6 +170,7 @@ fun <T> CardStack(
                                             var dy = 0f
                                             var cancelled = false
                                             var released = false
+                                            var childScrolled = false
                                             while (!released) {
                                                 val event = awaitPointerEvent(PointerEventPass.Main)
                                                 val change = event.changes.firstOrNull { it.id == down.id }
@@ -178,8 +179,9 @@ fun <T> CardStack(
                                                     break
                                                 }
                                                 if (!change.pressed) {
-                                                    // A child (button) that consumed the up keeps its own click.
-                                                    cancelled = change.isConsumed
+                                                    // A child (button) that consumed the up keeps its own click; a
+                                                    // drag the card's own scroll took is not a swipe either.
+                                                    cancelled = CardStackMath.gestureCancelled(change.isConsumed, childScrolled)
                                                     released = true
                                                     if (!cancelled) {
                                                         val ms = change.uptimeMillis - start
@@ -190,6 +192,7 @@ fun <T> CardStack(
                                                     }
                                                     break
                                                 }
+                                                if (change.isConsumed) childScrolled = true
                                                 val delta = change.positionChange()
                                                 dx += delta.x
                                                 dy += delta.y
