@@ -26,6 +26,15 @@ class PermissionSwitchesTest {
         val titles = rows.map { it.title }
         listOf("접근성 서비스", "정확한 알람", "전화 권한", "배터리 최적화 예외", "Shizuku").forEach { assertTrue(it, it in titles) }
         assertEquals("선택 · 더 단단하게 막아요", rows.last().sub)
+        // One permission at a time: only its own row turns on.
+        val none = PermissionStatus(false, false, false, false, false, false, ShizukuConnectionStatus.NOT_INSTALLED)
+        val one = listOf(
+            none.copy(accessibility = true), none.copy(overlay = true), none.copy(usage = true), none.copy(exactAlarm = true),
+            none.copy(phone = true), none.copy(battery = true), none.copy(shizuku = ShizukuConnectionStatus.SHIZUKU_READY),
+        )
+        one.forEachIndexed { i, status ->
+            assertEquals("only row $i", List(7) { it == i }, PermissionSwitches.rows(status).map { it.granted })
+        }
     }
 
     @Test
