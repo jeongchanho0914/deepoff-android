@@ -4,7 +4,8 @@
      /DeepOff.apk buttons work the same when it is missing or broken. */
 (function(){
 'use strict';
-var reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+var rm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)'),reduce=!!(rm&&rm.matches);
+if(rm&&rm.addEventListener)rm.addEventListener('change',function(e){reduce=e.matches});
 var $=function(id){return document.getElementById(id)};
 var clamp=function(v,a,b){return Math.min(b,Math.max(a,v))};
 
@@ -25,12 +26,11 @@ function icons(){
 
 /* ── 까망이: two eyes on a sphere, one spring, a 160ms blink. Still (drawn once) with reduced motion. ── */
 function eyes(host){
- if(!host)return;
  var R=50,GAP=.19,TILT=64,E={w:11.7,h:19.5,r:5.85};
  host.innerHTML='<svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="eb" x1="0" y1="0" x2="0" y2="1"><stop class="a" offset="0"/><stop class="b" offset="1"/></linearGradient></defs>'+
   '<path class="body" d="M30 6 H70 A24 24 0 0 1 94 30 V70 A24 24 0 0 1 70 94 H30 A24 24 0 0 1 6 70 V30 A24 24 0 0 1 30 6 Z" fill="url(#eb)" stroke-width="1" vector-effect="non-scaling-stroke"/>'+
   '<g><rect/></g><g><rect/></g></svg>';
- var gs=host.querySelectorAll('g'),t={x:0,y:0,vx:0,vy:0,tx:0,ty:0},blink=0,nextBlink=performance.now()+2200,prev=0,raf=0;
+ var gs=host.querySelectorAll('g'),t={x:0,y:0,vx:0,vy:0,tx:0,ty:0},blink=0,nextBlink=performance.now()+2200,prev=0,raf=0,nap=0;
  function draw(now){
   var lid=1;
   if(!reduce){if(now>nextBlink){blink=now;nextBlink=now+2600+Math.random()*3200}var since=now-blink;if(since<160)lid=1-.9*Math.sin(since/160*Math.PI)}
@@ -44,26 +44,30 @@ function eyes(host){
   });
  }
  draw(performance.now());
- if(reduce)return;
  function tick(now){
-  if(document.hidden){raf=0;prev=0;return}
+  if(document.hidden||reduce){raf=0;prev=0;return}
   var dt=prev?Math.min(2.5,(now-prev)/16.67):1;prev=now;
   t.vx+=((t.tx-t.x)*.06-t.vx*.274)*dt;t.vy+=((t.ty-t.y)*.06-t.vy*.274)*dt;t.x+=t.vx*dt;t.y+=t.vy*dt;
-  draw(now);raf=requestAnimationFrame(tick);
+  draw(now);
+  var still=Math.abs(t.vx)+Math.abs(t.vy)+Math.abs(t.tx-t.x)+Math.abs(t.ty-t.y)<1e-3&&now-blink>160;
+  if(still){raf=0;prev=0;clearTimeout(nap);nap=setTimeout(wake,Math.max(0,nextBlink-now));return}
+  raf=requestAnimationFrame(tick);
  }
- raf=requestAnimationFrame(tick);
- document.addEventListener('visibilitychange',function(){if(!raf&&!document.hidden)raf=requestAnimationFrame(tick)});
+ wake();
+ function wake(){if(!raf&&!document.hidden&&!reduce)raf=requestAnimationFrame(tick)}
+ document.addEventListener('visibilitychange',wake);
+ if(rm&&rm.addEventListener)rm.addEventListener('change',wake);
  function aim(e){
   var r=host.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),d=Math.hypot(dx,dy)||1,
       reach=Math.max(60,Math.min(innerWidth,innerHeight)*.28),far=Math.min(.85,Math.tanh(d/reach)*.9);
-  t.tx=dx/d*far;t.ty=dy/d*far;
+  t.tx=dx/d*far;t.ty=dy/d*far;wake();
  }
  window.addEventListener('pointermove',aim,{passive:true});
- document.addEventListener('mouseleave',function(){t.tx=0;t.ty=0});
+ document.addEventListener('mouseleave',function(){t.tx=0;t.ty=0;wake()});
 }
 
 /* ── version.json → what the page shows. Pure: returns null for anything it cannot trust. ── */
-var KST=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric'});
+var KST=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'long'});
 function readVersion(v){
  if(!v||typeof v!=='object'||Array.isArray(v))return null;
  var out={};
@@ -71,7 +75,7 @@ function readVersion(v){
  if(typeof v.size==='number'&&isFinite(v.size)&&v.size>0)out.size=(v.size/1048576).toFixed(1)+'MB';
  if(typeof v.releasedAt==='string'||typeof v.releasedAt==='number'){
   var d=new Date(v.releasedAt);
-  if(!isNaN(d.getTime())){var p={};KST.formatToParts(d).forEach(function(x){p[x.type]=x.value});out.date=p.year+'년 '+p.month+'월 '+p.day+'일'}
+  if(!isNaN(d.getTime()))out.date=KST.format(d);
  }
  if(typeof v.sha256==='string'&&/^[0-9a-f]{64}$/i.test(v.sha256.trim()))out.sha=v.sha256.trim().toLowerCase();
  if(typeof v.releaseNotes==='string'&&v.releaseNotes.trim())out.notes=v.releaseNotes.trim().slice(0,600);
@@ -79,8 +83,9 @@ function readVersion(v){
 }
 function showVersion(info){
  if(!info)return;
- if(info.name)$('ver').textContent='버전 '+info.name;
- var parts=[info.name&&'버전 '+info.name,info.size,info.date,'Android 9 이상'].filter(Boolean);
+ var name=info.name&&'버전 '+info.name;
+ if(name)$('ver').textContent=name;
+ var parts=[name,info.size,info.date,'Android 9 이상'].filter(Boolean);
  if(parts.length>1)$('ver-detail').textContent=parts.join(' · ');
  if(info.notes){$('notes').textContent=info.notes;$('notes').hidden=false}
  if(info.sha){$('sha').textContent=info.sha;$('sha-box').hidden=false}
@@ -96,11 +101,10 @@ function loadVersion(){
 /* ── copy the SHA-256 ── */
 function copy(){
  var btn=$('sha-copy'),code=$('sha'),status=$('copy-status'),timer=0;
- if(!btn)return;
  function done(ok){
   btn.textContent=ok?'복사했어요':'선택했어요 · 복사해 주세요';
-  if(status)status.textContent=ok?'SHA-256을 복사했어요':'';
-  clearTimeout(timer);timer=setTimeout(function(){btn.textContent='복사';if(status)status.textContent=''},2400);
+  status.textContent=ok?'SHA-256을 복사했어요':'';
+  clearTimeout(timer);timer=setTimeout(function(){btn.textContent='복사';status.textContent=''},2400);
  }
  function selectCode(){var s=getSelection(),r=document.createRange();r.selectNodeContents(code);s.removeAllRanges();s.addRange(r)}
  btn.addEventListener('click',function(){
@@ -117,6 +121,5 @@ function ready(){
  copy();
  loadVersion();
 }
-if(document.readyState!=='loading')ready();else document.addEventListener('DOMContentLoaded',ready);
-window.DeepOffLanding={readVersion:readVersion};
+ready(); // ui.js is loaded with defer: the DOM is parsed
 })();

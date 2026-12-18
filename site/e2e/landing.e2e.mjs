@@ -26,13 +26,13 @@ const repo = resolve(root, '..');
 const shots = process.env.SHOT_DIR || join(root, 'e2e', 'shots');
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json' };
 
-// ── vercel.json headers → [{ match, headers }]. Only the two source forms this site uses: "/(.*)" and a literal path. ──
-function loadRules() {
-  try {
-    const cfg = JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8'));
-    return (cfg.headers || []).map((h) => ({ match: (p) => h.source === '/(.*)' || h.source === p, headers: h.headers }));
-  } catch { return []; }
-}
+// ── vercel.json headers, parsed once. The server knows the two source forms this site uses ("/(.*)" and a literal
+// path) and refuses any other, so a config it cannot apply fails the run instead of passing untested. ──
+const vercel = JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8'));
+const rules = (vercel.headers || []).map((h) => {
+  if (h.has || h.missing || (h.source !== '/(.*)' && !/^\/[\w.-]+$/.test(h.source))) throw new Error(`e2e server cannot apply vercel.json source ${h.source}`);
+  return { match: (p) => h.source === '/(.*)' || h.source === p, headers: h.headers };
+});
 
 const fx = { version: null, apk: null };
 const SHA = 'a3f1c2d4e5b6978877665544332211ffeeddccbbaa99887766554433221100ab';
@@ -53,7 +53,7 @@ const server = createServer(async (req, res) => {
   }
   const h = {};
   if (status === 200) h['content-type'] = type;
-  for (const r of loadRules()) if (r.match(path)) for (const { key, value } of r.headers) h[key.toLowerCase()] = value;
+  for (const r of rules) if (r.match(path)) for (const { key, value } of r.headers) h[key.toLowerCase()] = value;
   res.writeHead(status, h).end(status === 200 ? body : 'not found');
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -66,23 +66,22 @@ async function open(width, { reducedMotion = 'no-preference', bypassCSP = false,
   if (perms.length) await ctx.grantPermissions(perms, { origin });
   const page = await ctx.newPage();
   const errors = [], requests = [];
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // Chrome logs its own console line for a missing /version.json; the page is built to live without it, so only that one is ignored.
+  page.on('console', (m) => { if (m.type() === 'error' && new URL(m.location().url || origin).pathname !== '/version.json') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('requestfailed', (r) => errors.push(`requestfailed ${r.url()}`));
   page.on('request', (r) => requests.push(r.url()));
+  // Any failed response is an error, except /version.json, which the page is built to live without.
+  page.on('response', (r) => { if (r.status() >= 400 && new URL(r.url()).pathname !== '/version.json') errors.push(`http ${r.status()} ${r.url()}`); });
   await page.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); });
   await page.goto(origin + '/', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
   const csp = await page.evaluate(() => window.__csp);
   errors.push(...csp.map((c) => 'csp ' + c));
   return { ctx, page, errors, requests };
 }
 const text = (page) => page.evaluate(() => document.body.textContent.replace(/\s+/g, ' '));
 
-// expected console noise: none. The page must not log the missing version.json (a 404 is a resource error in Chrome,
-// so the page asks for it only through fetch and the test filters Chrome's own "Failed to load resource ... 404" line
-// for /version.json — and only in the scenario where it is missing on purpose).
-const not404 = (errs) => errs.filter((e) => !/Failed to load resource: the server responded with a status of 404/.test(e));
+const apkHrefs = (page) => page.locator('a[data-apk]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -140,12 +139,12 @@ test('SHA-256 복사 버튼을 누르면 해시가 복사돼요', async () => {
 test('version.json이 없어도 페이지와 다운로드 버튼은 그대로 써요', async () => {
   fx.version = null;
   const { ctx, page, errors } = await open(390);
-  const hrefs = await page.evaluate(() => [...document.querySelectorAll('a[data-apk]')].map((a) => a.getAttribute('href')));
+  const hrefs = await apkHrefs(page);
   ok(hrefs.length >= 2 && hrefs.every((h) => h === '/DeepOff.apk'), `buttons still point to /DeepOff.apk: ${hrefs}`);
   const v = await page.textContent('#ver');
   ok(/최신 버전/.test(v), `version line says 최신 버전: "${v}"`);
   ok(await page.isHidden('#sha-box'), 'SHA box hidden without a hash');
-  eq(not404(errors).length, 0, `console errors ${errors.join(' | ')}`);
+  eq(errors.length, 0, `console errors ${errors.join(' | ')}`);
   await ctx.close();
 });
 
@@ -157,7 +156,7 @@ test('version.json이 깨졌거나 이상한 값이어도 안전하게 보여 �
   ]) {
     fx.version = body;
     const { ctx, page, errors } = await open(390);
-    const hrefs = await page.evaluate(() => [...document.querySelectorAll('a[data-apk]')].map((a) => a.getAttribute('href')));
+    const hrefs = await apkHrefs(page);
     ok(hrefs.every((h) => h === '/DeepOff.apk'), `${label}: buttons intact`);
     ok(await page.isHidden('#sha-box'), `${label}: invalid hash not shown`);
     ok(await page.evaluate(() => !document.querySelector('main img')), `${label}: no injected element`);
@@ -179,7 +178,7 @@ test('처음 온 사람이 알아야 할 내용이 모두 있어요', async () =
     // what it does
     '끝날 때까지', '숏폼', '쇼츠', '릴스', '틱톡', '네이버 클립', '예약 잠금', '사용 목표', '까망이', '친구', '집중 시간', '긴급 해제', '3분', '긴급전화', '전화', '알람', '항상 열려요',
     // who / privacy / permissions / platform
-    '이런 분께 맞아요', '기기 안에만', '닉네임', '캐릭터', '잠금 상태', '쓴 앱의 이름', '광고',
+    '이런 분께 맞아요', '기기 안에만', '친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태(연속 일수 포함)를 올려요', '쓴 앱의 이름', '광고',
     '접근성 서비스', '다른 앱 위에 표시', '사용 정보 접근', '정확한 알람', '배터리 최적화', '전화 상태', 'Shizuku',
     'Android 9 이상', 'iOS는 지원하지 않아요',
     // install + faq
@@ -187,7 +186,8 @@ test('처음 온 사람이 알아야 할 내용이 모두 있어요', async () =
   ];
   const miss = must.filter((s) => !t.includes(s));
   eq(miss.length, 0, `missing copy: ${miss.join(', ')}`);
-  ok((await page.locator('#install ol > li').count()) >= 3 && (await page.locator('#install ol > li').count()) <= 4, 'install guide has 3–4 steps');
+  const steps = await page.locator('#install ol > li').count();
+  ok(steps >= 3 && steps <= 4, `install guide has 3–4 steps (${steps})`);
   ok((await page.locator('#faq details').count()) >= 3, 'FAQ has at least 3 questions');
   await ctx.close();
 });
@@ -204,7 +204,7 @@ test('없는 기능은 적지 않아요', async () => {
 
 test('콘솔 오류와 CSP 위반이 하나도 없어요', async () => {
   fx.version = JSON.stringify(VERSION); fx.apk = Buffer.from('x');
-  ok(loadRules().length > 0, 'vercel.json headers are applied by the test server');
+  ok(rules.length > 0, 'vercel.json headers are applied by the test server');
   for (const width of [360, 390, 1280]) {
     const { ctx, page, errors } = await open(width);
     const resp = await page.request.get(origin + '/');
@@ -237,16 +237,35 @@ test('접근성 검사(axe)에서 심각한 문제가 없어요', async () => {
 
 test('움직임 줄이기를 켜면 애니메이션이 멈춰요', async () => {
   fx.version = JSON.stringify(VERSION);
-  const { ctx, page } = await open(390, { reducedMotion: 'reduce' });
-  await page.mouse.move(100, 100); await page.waitForTimeout(200);
-  const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.animationName || a.constructor.name));
-  eq(running.length, 0, `running animations: ${running.join(', ')}`);
-  await ctx.close();
+  // What the page does in each mode, read before the entrance finishes and while the pointer moves near 까망이.
+  const probe = async (reducedMotion) => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion });
+    const page = await ctx.newPage();
+    await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#eyes rect');
+    const r = await page.evaluate(() => ({
+      anims: document.getAnimations().length,
+      rise: [...document.querySelectorAll('.rise')].map((e) => getComputedStyle(e).animationName),
+      eye: document.querySelector('#eyes g').getAttribute('transform'),
+    }));
+    const box = await page.locator('#eyes').boundingBox();
+    await page.mouse.move(box.x - 150, box.y - 150); await page.mouse.move(box.x + box.width + 150, box.y + box.height + 150, { steps: 8 });
+    await page.waitForTimeout(500);
+    r.eyeAfter = await page.evaluate(() => document.querySelector('#eyes g').getAttribute('transform'));
+    await ctx.close();
+    return r;
+  };
+  const off = await probe('no-preference');
+  ok(off.rise.every((n) => n === 'in') && off.anims > 0, `control: entrance runs without the setting (${off.rise.join(',')}, ${off.anims} animations)`);
+  ok(off.eyeAfter !== off.eye, 'control: the eyes follow the pointer without the setting');
+  const on = await probe('reduce');
+  ok(on.rise.every((n) => n === 'none'), `reduce: no entrance animation (${on.rise.join(',')})`);
+  eq(on.anims, 0, 'reduce: no CSS animations or transitions at all');
+  eq(on.eyeAfter, on.eye, 'reduce: the eyes stay still');
 });
 
 test('vercel.json이 APK 내려받기와 보안 헤더를 정해요', async () => {
-  const cfg = JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8'));
-  ok(Array.isArray(cfg.headers), 'vercel.json has headers');
+  ok(Array.isArray(vercel.headers), 'vercel.json has headers');
   fx.version = JSON.stringify(VERSION); fx.apk = Buffer.from('x');
   const get = async (p) => { const r = await fetch(origin + p); await r.arrayBuffer(); return r.headers; };
   const apk = await get('/DeepOff.apk');

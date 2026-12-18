@@ -7,7 +7,6 @@
 <meta name="description" content="Android용 집중 잠금 앱. 잠그면 끝날 때까지 안 풀리고, 전화·긴급전화·알람은 항상 열려 있어요. 숏폼만 골라 막아요. 여기서 APK를 바로 받아요.">
 <meta name="theme-color" content="#F3ECFA">
 <meta name="color-scheme" content="light">
-<link rel="preload" as="font" type="font/woff2" href="/fonts/PretendardVariable.woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <script src="/ui.js" defer></script>
 </head>
@@ -106,8 +105,8 @@
   <h2 class="sec2" id="privacy">개인정보는 이렇게 다뤄요</h2>
   <ul class="facts">
     <li><b>휴대폰 사용 기록은 기기 안에만 있어요.</b> 사용 시간과 쓴 앱의 이름은 서버에도, 친구에게도 보내지 않아요.</li>
-    <li><b>친구와는 네 가지만 나눠요.</b> 친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태를 올려요.</li>
-    <li><b>친구 기능에 로그인하면</b> 친구가 나를 찾을 수 있게 닉네임과 친구 코드를 등록해요.</li>
+    <li><b>친구에게 보이는 것.</b> 친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태(연속 일수 포함)를 올려요.</li>
+    <li><b>친구 기능에 로그인하면</b> 친구가 나를 찾을 수 있게 닉네임·아이디·친구 코드를 등록해요. 직접 고른 캐릭터와 프로필 사진도 올라가요.</li>
     <li><b>광고와 결제가 없어요.</b> 광고·분석·결제 SDK를 넣지 않았어요.</li>
   </ul>
 
@@ -126,7 +125,7 @@
 
   <section id="install" aria-labelledby="install-h">
   <h2 class="sec2" id="install-h">APK 받고 설치하기</h2>
-  <section class="get tile">
+  <div class="get tile">
     <div class="get-top">
       <div>
         <p class="eyebrow">DeepOff for Android</p>
@@ -141,7 +140,7 @@
       <span class="sr" id="copy-status" role="status"></span>
       <p class="cap">컴퓨터에서 확인: <code>shasum -a 256 DeepOff.apk</code> · Windows <code>certutil -hashfile DeepOff.apk SHA256</code></p>
     </div>
-  </section>
+  </div>
 
   <p class="note tile"><b>예전 테스트판을 쓰셨다면 먼저 지워 주세요.</b> 처음 한 번만이에요. 서명 키가 달라서 지우지 않으면 “앱이 설치되지 않았어요”라고 떠요. 이번 버전부터는 지우지 않고 덮어 설치하면 돼요.</p>
 
@@ -163,7 +162,7 @@
     </details>
     <details class="tile">
       <summary>업데이트는 어떻게 해요?</summary>
-      <p>이 페이지에서 새 APK를 받아 그대로 설치하면 업데이트돼요. 지우지 않아도 기록과 설정이 남아요. 앱이 새 버전을 찾으면 앱 안에서도 알려 주고, 내려받은 파일의 해시와 서명이 맞을 때만 설치해요.</p>
+      <p>이 페이지에서 새 APK를 받아 그대로 설치하면 업데이트돼요. 지우지 않아도 기록과 설정이 남아요. 같은 서명 키로 만든 새 버전만 덮어 설치돼요.</p>
     </details>
     <details class="tile">
       <summary>앱을 지우려면요? 잠금 중에는요?</summary>
@@ -179,11 +178,11 @@
     </details>
   </div>
   </section>
-
-  <footer>
-    <p>DeepOff · Android 9 이상 전용 · 무료</p>
-    <p><a href="https://github.com/jeongchanho0914/deepoff-android" rel="noopener">소스 코드</a> · <a href="https://github.com/jeongchanho0914/deepoff-android/issues" rel="noopener">문의하기</a></p>
-  </footer>
 </main>
+
+<footer class="w">
+  <p>DeepOff · Android 9 이상 전용 · 무료</p>
+  <p><a href="https://github.com/jeongchanho0914/deepoff-android" rel="noopener">소스 코드</a> · <a href="https://github.com/jeongchanho0914/deepoff-android/issues" rel="noopener">문의하기</a></p>
+</footer>
 </body>
 </html>

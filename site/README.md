@@ -31,9 +31,9 @@ cd site/e2e && npm install && npm test      # Playwright, vercel.json 헤더(CSP
 1. **빌드·서명은 운영자 컴퓨터에서 해요.** 아래 "APK 만들기"대로 서명한 `DeepOff.apk`와 `version.json`을 `site/`에 넣어요.
 2. Conductor가 `site/`에서 올려요(처음 한 번은 `vercel link`로 프로젝트를 고르거나 만들어요):
    ```sh
-   cd site && vercel deploy --prod
+   cd site && test -f DeepOff.apk && test -f version.json && vercel deploy --prod
    ```
-   Hobby 요금제는 한 번에 올리는 파일 합계가 100MB까지예요. APK가 그보다 크면 올라가지 않아요.
+   두 파일이 없으면 올리지 않아요(없이 올리면 버튼이 Vercel 404 페이지를 받아요). Hobby 요금제는 한 번에 올리는 파일 합계가 100MB까지예요. APK가 그보다 크면 올라가지 않아요.
 3. 올린 뒤 헤더를 확인해요:
    ```sh
    curl -sI https://<주소>/DeepOff.apk | grep -i -E 'content-type|content-disposition'
@@ -44,7 +44,7 @@ cd site/e2e && npm install && npm test      # Playwright, vercel.json 헤더(CSP
 
 ## APK 만들기 (운영자 컴퓨터에서)
 
-소개 페이지의 다운로드 버튼은 같은 주소의 `/DeepOff.apk`를 가리켜요. 파일 이름이 정확히 **`DeepOff.apk`**여야 해요. (앱 안의 자체 업데이트는 아직 공개 GitHub Releases `releases/latest`를 읽어요. 앱 안 업데이트까지 쓰려면 그쪽에도 같은 파일을 올려야 해요.)
+소개 페이지의 다운로드 버튼은 같은 주소의 `/DeepOff.apk`를 가리켜요. 파일 이름이 정확히 **`DeepOff.apk`**여야 해요.
 
 1. **릴리스 서명 키(keystore)는 내 컴퓨터에서 한 번만 만들고, 저장소에 절대 올리지 않아요.** 잃어버리면 기존 사용자는 업데이트할 수 없어요(서명이 달라지면 앱이 설치를 거부해요). 안전한 곳에 백업하세요.
    ```sh
@@ -54,6 +54,6 @@ cd site/e2e && npm install && npm test      # Playwright, vercel.json 헤더(CSP
 2. 릴리스 APK를 빌드하고 서명해요: `./gradlew :app:assembleRelease` 후 `apksigner sign --ks ~/deepoff-release.jks DeepOff.apk`(파일 이름을 `DeepOff.apk`로 맞춰요).
 3. SHA-256을 구해요: `shasum -a 256 DeepOff.apk`.
 4. `site/version.json`을 만들어요(위의 형식). `size`는 `stat -f%z DeepOff.apk`(macOS), `releasedAt`은 `date -u +%Y-%m-%dT%H:%M:%SZ`로 구해요. `versionCode`는 앱의 `versionCode`(지금 64005)와 같게 적어요.
-5. `DeepOff.apk`를 `site/`에 두고 위의 "Vercel로 게시하기"를 따라요. GitHub 릴리스는 이 페이지에 필요 없어요.
+5. `DeepOff.apk`를 `site/`에 두고 위의 "Vercel로 게시하기"를 따라요. 이 페이지에는 GitHub 릴리스가 필요 없어요. 다만 앱 안의 업데이트 알림은 아직 GitHub Releases를 읽으므로, 앱 안 알림까지 원하면 같은 파일을 그쪽에도 올려야 해요(앱이 이 주소의 `/version.json`을 읽게 바꾸는 일은 따로 해요).
 
 앱은 다운로드한 APK가 같은 서명 인증서인지, 해시가 맞는지 확인한 뒤에만 설치해요. 이 앞의 기존 APK가 다른 키로 서명되어 있다면 처음 한 번은 사용자가 직접 지우고 새로 설치해야 해요.
