@@ -4,131 +4,186 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>DeepOff · 끝날 때까지 안 풀리는 집중 잠금</title>
-<meta name="description" content="Android용 집중 잠금 앱. 전화와 알람은 항상 되고, 숏폼만 정확히 막아요. APK로 바로 설치해요.">
-<meta name="theme-color" content="#0B0501">
-<link rel="preload" as="font" type="font/woff2" href="fonts/PretendardVariable.woff2" crossorigin>
-<link rel="stylesheet" href="app.css">
-<script src="ui.js"></script>
-<style>
-body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(90% 38% at 30% -6%,var(--blob-a),transparent 72%),radial-gradient(60% 34% at 100% 8%,var(--blob-b),transparent 72%),radial-gradient(55% 30% at 105% 60%,var(--blob-c),transparent 72%),radial-gradient(60% 26% at -8% 85%,var(--blob-c),transparent 72%)}
-.w{max-width:1040px;margin:0 auto;padding:0 20px}
-.nav{position:sticky;top:12px;z-index:20;margin:12px auto 0;max-width:1000px;width:calc(100% - 24px);border-radius:999px;display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 22px;min-height:60px}
-.nav b{font-size:17px;letter-spacing:-.03em}
-.hero{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center;padding:72px 0 56px}
-.hero h1{font-size:clamp(40px,7vw,68px);line-height:1.06;letter-spacing:-.045em}
-.hero p.lead{margin-top:20px;max-width:28em;font-size:18px;color:var(--ink-2)}
-.cta{display:flex;gap:8px;flex-wrap:wrap;margin-top:32px;align-items:center}
-.cta .btn.primary{padding:0 28px}
-.mock{justify-self:center;width:min(330px,100%);border-radius:44px;padding:30px 22px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;background:linear-gradient(170deg,rgba(253,52,15,.4),rgba(244,237,232,.07) 65%,rgba(11,5,1,0));-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 30px 80px rgba(0,0,0,.45)}
-.mock::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:var(--rim);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
-.mock .big{font-size:56px}
-.mock .calls{gap:18px}.mock .calls a .cbtn{width:56px;height:56px}
-.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
-.panel{padding:32px;display:flex;flex-direction:column;gap:12px}
-.panel h2{font-size:clamp(24px,3.4vw,32px)}
-.panel.a{grid-column:span 6;flex-direction:row;align-items:center;gap:40px;padding:40px}
-.panel.a h2{font-size:clamp(28px,4.4vw,44px);line-height:1.1}.mock .big{font-size:56px}
-.panel.b{grid-column:span 3}.panel.c{grid-column:span 3}.panel.d{grid-column:span 6;flex-direction:row;align-items:center;gap:40px}
-.panel .grow{flex:1;display:flex;flex-direction:column;gap:12px}
-.panel .vis{flex:1;display:flex;flex-direction:column;gap:10px;min-width:0}
-.pill{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 18px;border-radius:999px;font-size:15px}
-.pill .cap{margin-left:auto}
-.no{text-decoration:line-through;color:var(--ink-3)}
-.steps{list-style:none;padding:0;margin:0;counter-reset:s}
-.steps li{counter-increment:s;display:flex;gap:20px;align-items:baseline;padding:18px 0;border-top:1px solid var(--hair);font-size:17px}
-.steps li::before{content:counter(s);color:var(--ink-3);font-variant-numeric:tabular-nums;width:18px}
-.steps li span{color:var(--ink-3);font-size:15px;margin-left:auto;text-align:right}
-.sha{display:block;overflow-x:auto;padding:12px 16px;border-radius:16px;background:rgba(244,237,232,.07);font-size:14px;white-space:nowrap}
-.limits{max-width:40em;color:var(--ink-2);font-size:15px}
-.sec2{margin:80px 0 20px;font-size:13px;color:var(--ink-3);letter-spacing:.02em}
-footer{padding:48px 0 56px;margin-top:72px;border-top:1px solid var(--hair);color:var(--ink-3);font-size:13px}
-@media (max-width:760px){
-  .hero{grid-template-columns:1fr;padding-top:40px;gap:32px}
-  .panel.a,.panel.d{flex-direction:column;align-items:stretch;gap:20px;padding:28px}
-  .panel.b,.panel.c{grid-column:span 6}
-  .steps li{flex-wrap:wrap}.steps li span{margin-left:38px;text-align:left;width:100%}
-}
-</style>
+<meta name="description" content="Android용 집중 잠금 앱. 잠그면 끝날 때까지 안 풀리고, 전화·긴급전화·알람은 항상 열려 있어요. 숏폼만 골라 막아요. 여기서 APK를 바로 받아요.">
+<meta name="theme-color" content="#F3ECFA">
+<meta name="color-scheme" content="light">
+<link rel="preload" as="font" type="font/woff2" href="/fonts/PretendardVariable.woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script src="/ui.js" defer></script>
 </head>
 <body>
-<header class="nav glass"><b>DeepOff</b><a class="btn primary sm" href="#install">APK 받기</a></header>
-<main class="w">
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="nav glass">
+  <b>DeepOff</b>
+  <a class="btn primary sm" href="/DeepOff.apk" download data-apk>APK 받기</a>
+</header>
+
+<main id="main" class="w">
   <section class="hero">
     <div>
-      <p class="eyebrow rise">Android 전용 · 무료</p>
+      <p class="eyebrow rise">Android 전용 · 무료 · 광고 없음</p>
       <h1 class="rise">끝날 때까지,<br>안 풀리는 잠금</h1>
-      <p class="lead rise">전화와 알람은 항상 돼요. 숏폼만 정확히 막고, 정말 급할 땐 길게 눌러 정해 둔 시간(기본 30분)을 기다리면 풀려요.</p>
-      <div class="cta rise"><a class="btn primary" id="apk" href="https://github.com/jeongchanho0914/deepoff-android/releases/latest/download/DeepOff.apk" rel="noopener"><i data-i="down"></i>APK 다운로드</a><a class="btn text" href="#why">어떻게 달라요?</a></div>
-      <p class="cap rise" style="margin-top:12px">Android 9 이상 · iOS는 지원하지 않아요 · 스토어 없이 바로 설치</p>
+      <p class="lead rise">잠그면 정한 시간이 끝날 때까지 풀리지 않아요. 그래도 전화·긴급전화·알람은 항상 열려 있고, 정말 급할 땐 길게 눌러 3분을 기다리면 풀려요.</p>
+      <div class="cta rise">
+        <a class="btn primary" href="/DeepOff.apk" download data-apk><i data-i="down"></i>APK 다운로드</a>
+        <a class="btn text" href="#why">어떻게 달라요?</a>
+      </div>
+      <p class="cap rise meta">Android 9 이상 · <span id="ver">최신 버전</span> · iOS는 지원하지 않아요</p>
     </div>
-    <div class="mock rise" style="position:relative" aria-hidden="true">
-      <div class="eyes" id="eyes" style="margin-top:0;width:140px;height:140px"></div>
+    <div class="mock rise" aria-hidden="true">
+      <div class="eyes" id="eyes"></div>
       <p class="big num">42:17</p>
-      <p class="sub" style="margin:6px 0 20px">오후 3:20에 끝나요</p>
-      <div class="calls"><a><span class="cbtn"><i data-i="siren"></i></span>긴급</a><a><span class="cbtn"><i data-i="phone"></i></span>전화</a><a><span class="cbtn"><i data-i="alarm"></i></span>알람</a></div>
+      <p class="sub">오후 3:20에 끝나요</p>
+      <div class="calls">
+        <span><span class="cbtn"><i data-i="siren"></i></span>긴급</span>
+        <span><span class="cbtn"><i data-i="phone"></i></span>전화</span>
+        <span><span class="cbtn"><i data-i="alarm"></i></span>알람</span>
+      </div>
     </div>
   </section>
 
-  <p class="sec2" id="why">다른 잠금 앱과 다른 점</p>
+  <h2 class="sec2" id="why">DeepOff가 하는 일</h2>
   <section class="bento">
-    <article class="panel a tile rise">
-      <div class="grow"><p class="eyebrow">가두지 않는 잠금</p><h2>우회는 막고,<br>연락은 열어 둬요</h2><p class="sub">긴급전화·전화·알람은 잠겨도 써요. 일찍 풀려면 1.2초 길게 누르고, 설정해 둔 시간(10·30·60분 또는 직접)을 기다려요. 공짜로 빠져나가진 못해요.</p></div>
-      <div class="vis"><div class="pill glass"><i data-i="siren"></i>긴급전화<span class="cap">항상 열림</span></div><div class="pill glass"><i data-i="phone"></i>전화<span class="cap">항상 열림</span></div><div class="pill glass"><i data-i="alarm"></i>알람<span class="cap">항상 열림</span></div>
-        <div class="pill tile" style="justify-content:center;color:var(--ink-2)">길게 눌러 일찍 풀기 · 설정한 시간 대기</div></div>
-    </article>
-    <article class="panel b tile rise">
-      <p class="eyebrow">친구</p><h2>같이 하면<br>더 오래 가요</h2><p class="sub">친구에게는 닉네임·캐릭터·집중 시간·잠금 상태·연속 일수만 보여요. 서로 깨워 주는 알람도 보낼 수 있어요.</p>
-      <div class="tst" id="req" style="margin-top:auto;padding-top:12px"></div>
-    </article>
-    <article class="panel c tile rise">
-      <p class="eyebrow">숏폼 정밀 차단</p><h2>숏폼 화면만 가려요</h2><p class="sub">쇼츠·릴스·틱톡·네이버 클립을 앱 안 브라우저에서도 막아요. 앱의 나머지는 그대로예요.</p>
-      <div class="vis" style="margin-top:auto;padding-top:12px">
-        <div class="pill glass"><span class="mark" style="--c:var(--d-red);width:30px;height:30px;font-size:13px">쇼</span>쇼츠 화면<span class="cap">막아요</span></div>
-        <div class="pill glass"><span class="mark" style="--c:var(--d-blue);width:30px;height:30px;font-size:13px">영</span>일반 영상<span class="cap">그대로 써요</span></div>
+    <article class="panel wide tile">
+      <div class="grow">
+        <p class="eyebrow">집중 잠금</p>
+        <h3>우회는 막고,<br>연락은 열어 둬요</h3>
+        <p class="sub">잠그면 끝날 때까지 안 풀려요. 설정을 열거나 앱을 지워서 빠져나갈 수 없어요. 그래도 긴급전화·전화·알람은 잠긴 동안에도 항상 열려요.</p>
+        <p class="sub"><b>긴급 해제</b>: 정말 급하면 1.2초 길게 누르고 기본 3분을 기다리면 풀려요. 기다리는 시간은 3·10·30분이나 직접 정할 수 있고, 긴급 해제를 끌 수도 있어요.</p>
+      </div>
+      <div class="vis">
+        <div class="pill glass"><i data-i="siren"></i>긴급전화<span class="cap">항상 열려요</span></div>
+        <div class="pill glass"><i data-i="phone"></i>전화<span class="cap">항상 열려요</span></div>
+        <div class="pill glass"><i data-i="alarm"></i>알람<span class="cap">항상 열려요</span></div>
+        <div class="pill tile soft">길게 눌러 일찍 풀기 · 3분 기다리기</div>
       </div>
     </article>
-    <article class="panel d tile rise">
-      <div class="grow"><p class="eyebrow">배터리·프라이버시</p><h2>조용히 일하고,<br>아무것도 안 보여 줘요</h2><p class="sub">잠자는 동안 화면을 깨우지 않아요. 친구에게 쓴 앱의 이름과 휴대폰 사용 시간은 보이지 않아요.</p></div>
-      <div class="vis"><div class="pill glass"><span class="avatar" style="--c:var(--d-violet);width:30px;height:30px;font-size:13px">서</span>서윤<span class="cap num">2시간 10분</span></div><div class="pill tile"><span class="no">유튜브 · 1시간</span><span class="cap">보이지 않아요</span></div></div>
+    <article class="panel half tile">
+      <p class="eyebrow">숏폼만 골라 막기</p>
+      <h3>숏폼 화면만 가려요</h3>
+      <p class="sub">쇼츠·릴스·틱톡·네이버 클립을 막아요. 앱 안 브라우저로 열어도 막아요. 앱의 나머지 화면은 그대로 써요.</p>
+      <div class="vis end">
+        <div class="pill glass"><span class="mark m-red">쇼</span>쇼츠 화면<span class="cap">막아요</span></div>
+        <div class="pill glass"><span class="mark m-ink">영</span>일반 영상<span class="cap">그대로 써요</span></div>
+      </div>
+    </article>
+    <article class="panel half tile">
+      <p class="eyebrow">예약 잠금</p>
+      <h3>정한 시각에<br>알아서 잠겨요</h3>
+      <p class="sub">공부 시간, 잠자는 시간처럼 매주 같은 때를 정해 두면 그 시각에 잠기고 끝나면 풀려요. 휴대폰을 다시 켜도 예약과 진행 중인 잠금이 되살아나요.</p>
+      <div class="vis end">
+        <div class="pill glass"><i data-i="cal"></i>평일 밤 11:00<span class="cap">아침 7:00까지</span></div>
+      </div>
+    </article>
+    <article class="panel half tile">
+      <p class="eyebrow">사용 목표와 까망이</p>
+      <h3>목표를 넘으면<br>까망이가 알아요</h3>
+      <p class="sub">하루 사용 시간과 앱별 목표를 정해요. 목표에 가까워지거나 넘으면 캐릭터 까망이의 표정이 바뀌고 알려 줘요. 사용 기록은 이 휴대폰 안에서만 계산해요.</p>
+      <div class="vis end">
+        <div class="pill glass"><span class="mark m-red">유</span>유튜브<span class="cap num">32분 / 40분</span></div>
+      </div>
+    </article>
+    <article class="panel half tile">
+      <p class="eyebrow">친구와 집중 시간</p>
+      <h3>같이 하면<br>더 오래 가요</h3>
+      <p class="sub">친구와 오늘·이번 주 집중 시간을 나눠 봐요. 서로 깨워 주는 알람도 보낼 수 있어요. 쓴 앱의 이름은 친구에게 보이지 않아요.</p>
+      <div class="vis end">
+        <div class="pill glass"><span class="avatar">서</span>서윤<span class="cap num">집중 2시간 10분</span></div>
+        <div class="pill tile"><span class="no">유튜브 · 1시간</span><span class="cap">보이지 않아요</span></div>
+      </div>
     </article>
   </section>
 
-  <p class="sec2" id="install">설치는 네 단계예요</p>
-  <ol class="steps">
-    <li>APK를 받아요<span>위의 <b>APK 다운로드</b> 버튼으로 내려받아요</span></li>
-    <li>한 번 허용해요<span>설치할 때 “알 수 없는 앱 설치”를 허용해요</span></li>
-    <li>권한을 켜요<span>앱을 열고 접근성 서비스와 다른 앱 위에 표시를 허용해요</span></li>
-    <li>더 매끄럽게 쓰려면<span>Shizuku가 있으면 잠금 중에도 업데이트를 조용히 설치해요 (없어도 돼요)</span></li>
-  </ol>
-  <p class="cta"><a class="btn primary" href="https://github.com/jeongchanho0914/deepoff-android/releases/latest/download/DeepOff.apk" rel="noopener"><i data-i="down"></i>APK 다운로드</a></p>
+  <h2 class="sec2" id="who">이런 분께 맞아요</h2>
+  <ul class="who">
+    <li class="tile">숏폼을 끊고 싶지만 앱을 통째로 지우긴 싫은 분</li>
+    <li class="tile">공부하거나 일할 때 스스로 정한 시간을 지키고 싶은 분</li>
+    <li class="tile">잠가 두더라도 전화와 알람은 놓치면 안 되는 분</li>
+    <li class="tile">친구와 함께 집중하고 싶은 분</li>
+  </ul>
+  <p class="limits">Android 9 이상 휴대폰에서 써요. iOS는 지원하지 않아요. 잠자는 동안 화면을 깨우지 않아서 배터리를 아껴요.</p>
 
-  <p class="sec2" id="verify">내려받은 파일이 맞는지 확인해요</p>
-  <section class="panel tile rise" style="max-width:720px">
-    <p class="sub">릴리스 페이지의 <b>SHA-256</b> 값과 내려받은 파일의 값이 같아야 해요. 다르면 설치하지 말고 다시 받아요. 앱도 업데이트할 때 같은 방법으로 파일과 서명을 확인해요.</p>
-    <code class="sha" id="sha-cmd">shasum -a 256 DeepOff.apk</code>
-    <p class="cap">Windows는 <code>certutil -hashfile DeepOff.apk SHA256</code> · <a href="https://github.com/jeongchanho0914/deepoff-android/releases/latest" rel="noopener" style="text-decoration:underline">릴리스 페이지 열기</a></p>
-  </section>
-
-  <p class="sec2" id="privacy">개인정보는 이렇게 다뤄요</p>
-  <ul class="limits" style="padding-left:1.2em">
-    <li>친구 기능에 로그인하면 친구가 찾을 수 있게 닉네임·아이디·친구 코드를 등록해요. 친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태(연속 일수 포함)를 올려요.</li>
-    <li>휴대폰 사용 시간과 쓴 앱의 이름은 올리지 않아요. 친구에게도 보이지 않아요.</li>
-    <li>접근성 서비스는 숏폼과 잠금 대상 화면을 알아보는 데만 써요.</li>
-    <li>광고와 결제 SDK가 없어요. 무료예요.</li>
-    <li>업데이트는 공개된 GitHub 릴리스에서 로그인 없이 받아요.</li>
+  <h2 class="sec2" id="privacy">개인정보는 이렇게 다뤄요</h2>
+  <ul class="facts">
+    <li><b>휴대폰 사용 기록은 기기 안에만 있어요.</b> 사용 시간과 쓴 앱의 이름은 서버에도, 친구에게도 보내지 않아요.</li>
+    <li><b>친구와는 네 가지만 나눠요.</b> 친구가 있을 때만 닉네임·캐릭터·집중 시간·잠금 상태를 올려요.</li>
+    <li><b>친구 기능에 로그인하면</b> 친구가 나를 찾을 수 있게 닉네임과 친구 코드를 등록해요.</li>
+    <li><b>광고와 결제가 없어요.</b> 광고·분석·결제 SDK를 넣지 않았어요.</li>
   </ul>
 
-  <p class="sec2">솔직하게 말씀드려요</p>
-  <p class="limits">안전 모드, 초기화, 다른 기기에서 앱 지우기는 앱이 막을 수 없어요. 앱이 업데이트되면 숏폼 화면을 알아보는 데 시간이 걸릴 수 있어요. iOS는 지원하지 않아요.</p>
-  <footer>DeepOff · Android 9 이상 전용 · 업데이트는 앱 안에서 받아요 · <a href="https://github.com/jeongchanho0914/deepoff-android" rel="noopener" style="text-decoration:underline">소스 코드</a></footer>
+  <h2 class="sec2" id="perms">이런 권한을 부탁해요</h2>
+  <dl class="perms tile">
+    <div><dt>접근성 서비스</dt><dd>숏폼 화면과 잠근 앱을 알아보고 막아요.</dd></div>
+    <div><dt>다른 앱 위에 표시</dt><dd>잠금 화면과 차단 안내를 띄워요.</dd></div>
+    <div><dt>사용 정보 접근</dt><dd>오늘 사용 시간과 목표를 기기 안에서 계산해요.</dd></div>
+    <div><dt>정확한 알람</dt><dd>예약 잠금을 제시간에 시작하고 끝내요.</dd></div>
+    <div><dt>전화 상태</dt><dd>통화 중에는 잠금 화면이 통화를 가리지 않게 해요.</dd></div>
+    <div><dt>알림</dt><dd>잠금 중 알림, 목표 알림, 친구 알람을 보여 줘요.</dd></div>
+    <div><dt>배터리 최적화 예외</dt><dd>잠금이 중간에 꺼지지 않게 해요.</dd></div>
+    <div><dt>앱 설치</dt><dd>새 버전으로 업데이트할 때 설치해요.</dd></div>
+    <div><dt>Shizuku <span class="cap">선택</span></dt><dd>있으면 꺼진 접근성 서비스를 다시 켜고, 시계를 돌려 잠금을 푸는 걸 막아요.</dd></div>
+  </dl>
+
+  <section id="install" aria-labelledby="install-h">
+  <h2 class="sec2" id="install-h">APK 받고 설치하기</h2>
+  <section class="get tile">
+    <div class="get-top">
+      <div>
+        <p class="eyebrow">DeepOff for Android</p>
+        <p class="ver-line" id="ver-detail">최신 버전 · Android 9 이상</p>
+      </div>
+      <a class="btn primary" href="/DeepOff.apk" download data-apk><i data-i="down"></i>APK 다운로드</a>
+    </div>
+    <p class="notes" id="notes" hidden></p>
+    <div class="sha" id="sha-box" hidden>
+      <p class="cap">SHA-256 · 내려받은 파일의 값과 같아야 해요</p>
+      <div class="sha-row"><code id="sha" class="num"></code><button type="button" class="btn ghost sm" id="sha-copy">복사</button></div>
+      <span class="sr" id="copy-status" role="status"></span>
+      <p class="cap">컴퓨터에서 확인: <code>shasum -a 256 DeepOff.apk</code> · Windows <code>certutil -hashfile DeepOff.apk SHA256</code></p>
+    </div>
+  </section>
+
+  <p class="note tile"><b>예전 테스트판을 쓰셨다면 먼저 지워 주세요.</b> 처음 한 번만이에요. 서명 키가 달라서 지우지 않으면 “앱이 설치되지 않았어요”라고 떠요. 이번 버전부터는 지우지 않고 덮어 설치하면 돼요.</p>
+
+  <ol class="steps">
+    <li><b>APK를 받아요</b><span>위의 버튼으로 DeepOff.apk를 내려받아요.</span></li>
+    <li><b>출처를 알 수 없는 앱을 허용해요</b><span>받은 파일을 열면 나오는 안내에서 설정을 눌러 지금 쓰는 앱(브라우저나 내 파일)을 허용해요. 삼성은 설정 › 애플리케이션 › 특별한 접근 › 출처를 알 수 없는 앱 설치에서도 켤 수 있어요.</span></li>
+    <li><b>설치해요</b><span>설치를 눌러요. Play 프로텍트가 경고하면 세부정보를 열고 “그래도 설치”를 눌러요.</span></li>
+    <li><b>앱 안 권한 안내를 따라요</b><span>처음 열면 필요한 권한을 하나씩 안내해요. 각 권한이 왜 필요한지 위에 적어 두었어요.</span></li>
+  </ol>
+  <p class="limits">Play 프로텍트가 경고하는 이유: Play 스토어 밖에서 받은 앱이고, 접근성 서비스처럼 강한 권한을 쓰기 때문이에요. DeepOff는 스토어 대신 이 페이지에서 직접 나눠요. 받은 파일이 맞는지는 위의 SHA-256으로 확인할 수 있어요.</p>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-h">
+  <h2 class="sec2" id="faq-h">자주 묻는 질문</h2>
+  <div class="faq">
+    <details class="tile">
+      <summary>설치 경고가 왜 떠요?</summary>
+      <p>Android는 스토어 밖에서 받은 앱을 설치할 때마다 확인을 받아요. 출처를 알 수 없는 앱 허용과 Play 프로텍트 경고는 그 확인이에요. DeepOff는 접근성 서비스로 화면을 알아봐야 해서 Play 프로텍트가 더 조심스럽게 물을 수 있어요. 파일은 이 주소에서만 받고, SHA-256이 같은지 확인하면 안심할 수 있어요.</p>
+    </details>
+    <details class="tile">
+      <summary>업데이트는 어떻게 해요?</summary>
+      <p>이 페이지에서 새 APK를 받아 그대로 설치하면 업데이트돼요. 지우지 않아도 기록과 설정이 남아요. 앱이 새 버전을 찾으면 앱 안에서도 알려 주고, 내려받은 파일의 해시와 서명이 맞을 때만 설치해요.</p>
+    </details>
+    <details class="tile">
+      <summary>앱을 지우려면요? 잠금 중에는요?</summary>
+      <p>잠금 중에는 설정과 앱 지우기 화면이 막혀요. 잠금을 우회하지 못하게 하려는 거예요. 그동안에도 전화·긴급전화·알람은 항상 열려 있고, 정말 급하면 긴급 해제로 3분을 기다려 풀 수 있어요. 잠금이 끝난 뒤 설정 › 애플리케이션 › DeepOff에서 지우면 돼요. 기기 관리자 권한을 켰다면 먼저 꺼 주세요.</p>
+    </details>
+    <details class="tile">
+      <summary>iPhone에서도 돼요?</summary>
+      <p>아니요. iOS는 지원하지 않아요. Android 9 이상에서만 써요.</p>
+    </details>
+    <details class="tile">
+      <summary>앱이 막지 못하는 것도 있어요?</summary>
+      <p>솔직하게 말씀드려요. 안전 모드, 초기화, 컴퓨터에 연결해서 앱 지우기는 막을 수 없어요. 숏폼 앱이 업데이트되면 숏폼 화면을 알아보는 데 시간이 걸릴 수 있어요.</p>
+    </details>
+  </div>
+  </section>
+
+  <footer>
+    <p>DeepOff · Android 9 이상 전용 · 무료</p>
+    <p><a href="https://github.com/jeongchanho0914/deepoff-android" rel="noopener">소스 코드</a> · <a href="https://github.com/jeongchanho0914/deepoff-android/issues" rel="noopener">문의하기</a></p>
+  </footer>
 </main>
-<script>
-UI.Eyes(document.getElementById('eyes'),{idleSleep:7000,frame:document.documentElement});
-UI.ToastStack(document.getElementById('req'),[
- {m:'지',c:'var(--d-yellow)',title:'지호님이 알람을 보냈어요',body:'지금 일어나 · 방금'},
- {m:'서',c:'var(--d-violet)',title:'서윤님이 집중을 마쳤어요',body:'40분 · 방금'},
- {m:'민',c:'var(--d-violet)',title:'민재님이 잠금을 시작했어요',body:'1시간 · 1시간 전'}
-],{label:'친구 소식 예시'});
-</script>
 </body>
 </html>
