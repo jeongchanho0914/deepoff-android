@@ -142,9 +142,9 @@ h3{font-size:clamp(24px,3.4vw,32px);line-height:1.15;font-weight:700;letter-spac
 .faq summary::after{content:"+";font-size:22px;font-weight:400;color:var(--ink-3);transition:transform 200ms var(--out)}
 .faq details[open] summary::after{transform:rotate(45deg)}
 .faq details p{padding:0 0 20px;color:var(--ink-2)}
-footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;padding-top:40px;padding-bottom:56px;margin-top:88px;color:var(--ink-3);font-size:13px;position:relative}
-footer::before{content:"";position:absolute;top:0;left:20px;right:20px;border-top:1px solid var(--hair)}
-footer a{text-decoration:underline;text-underline-offset:3px}
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;padding-top:40px;padding-bottom:56px;margin-top:88px;color:var(--ink-3);font-size:13px;position:relative}
+.foot::before{content:"";position:absolute;top:0;left:20px;right:20px;border-top:1px solid var(--hair)}
+.foot a{text-decoration:underline;text-underline-offset:3px}
 
 /* entrance: only for people who did not ask for less motion */
 @media (prefers-reduced-motion:no-preference){
