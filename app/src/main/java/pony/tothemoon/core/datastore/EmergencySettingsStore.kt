@@ -1,6 +1,7 @@
 package pony.tothemoon.core.datastore
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -13,31 +14,26 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import pony.tothemoon.core.safety.EmergencySettingsSource
 import pony.tothemoon.core.safety.EmergencyUnlockSettings
 import pony.tothemoon.focusguard.ui.screens.model.LockConfirmPolicy
-import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+
+private val WAIT_MINUTES_KEY = intPreferencesKey("emergency_wait_minutes")
+private val V18_DEFAULT_CHECKED_KEY = booleanPreferencesKey("emergency_v18_default_checked")
 
 private val Context.emergencyDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "emergency_settings",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    produceMigrations = { listOf(KeepOldEmergencyDefault(it)) },
 )
 
-/** Emergency unlock on/off (default on) and the wait length in minutes (default 3, 3 to 180; a saved value is kept). */
-@Singleton
-class EmergencySettingsStore @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : EmergencySettingsSource {
-    private val enabledKey = booleanPreferencesKey("emergency_unlock_enabled")
-    private val waitMinutesKey = intPreferencesKey("emergency_wait_minutes")
-    private val confirmBeforeLockKey = booleanPreferencesKey("confirm_before_lock")
-    private val v18DefaultCheckedKey = booleanPreferencesKey("emergency_v18_default_checked")
-    private val v18DefaultChecked = AtomicBoolean(false)
-
+/**
+ * Once per install, before the first read or write: an install updated from an older version that never
+ * saved a wait keeps the old default ([EmergencyUnlockSettings.waitToKeepOnUpdate]); new installs get 3 minutes.
+ */
+private class KeepOldEmergencyDefault(private val context: Context) : DataMigration<Preferences> {
     /** A fresh install has never been updated: its first and last install times are the same. */
     private fun updatedFromOlderVersion(): Boolean = runCatching {
         @Suppress("DEPRECATION")
@@ -45,21 +41,24 @@ class EmergencySettingsStore @Inject constructor(
         info.firstInstallTime != info.lastUpdateTime
     }.getOrDefault(false)
 
-    /** Once per install: an updated install that never saved a wait keeps the old default (see [EmergencyUnlockSettings.waitToKeepOnUpdate]). */
-    private suspend fun keepOldDefaultOnUpdate() {
-        if (v18DefaultChecked.get()) return
-        try {
-            context.emergencyDataStore.edit { prefs ->
-                if (prefs[v18DefaultCheckedKey] != true) {
-                    EmergencyUnlockSettings.waitToKeepOnUpdate(prefs[waitMinutesKey], updatedFromOlderVersion())?.let { prefs[waitMinutesKey] = it }
-                    prefs[v18DefaultCheckedKey] = true
-                }
-            }
-            v18DefaultChecked.set(true)
-        } catch (e: IOException) {
-            // A failed write never blocks reading the settings; the next read tries again.
-        }
-    }
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean = currentData[V18_DEFAULT_CHECKED_KEY] != true
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        EmergencyUnlockSettings.waitToKeepOnUpdate(this[WAIT_MINUTES_KEY], updatedFromOlderVersion())?.let { this[WAIT_MINUTES_KEY] = it }
+        this[V18_DEFAULT_CHECKED_KEY] = true
+    }.toPreferences()
+
+    override suspend fun cleanUp() = Unit
+}
+
+/** Emergency unlock on/off (default on) and the wait length in minutes (default 3, 3 to 180; a saved value is kept). */
+@Singleton
+class EmergencySettingsStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : EmergencySettingsSource {
+    private val enabledKey = booleanPreferencesKey("emergency_unlock_enabled")
+    private val waitMinutesKey = WAIT_MINUTES_KEY
+    private val confirmBeforeLockKey = booleanPreferencesKey("confirm_before_lock")
 
     /** 설정 › 잠금 › 잠그기 전에 확인 (default on). The lock-confirm sheet's "다음부터 묻지 않기" turns it off. */
     val confirmBeforeLockFlow: Flow<Boolean> = context.emergencyDataStore.data.map { it[confirmBeforeLockKey] ?: true }
@@ -68,7 +67,7 @@ class EmergencySettingsStore @Inject constructor(
         context.emergencyDataStore.edit { it[confirmBeforeLockKey] = enabled }
     }
 
-    val settingsFlow: Flow<EmergencyUnlockSettings> = context.emergencyDataStore.data.onStart { keepOldDefaultOnUpdate() }.map { prefs ->
+    val settingsFlow: Flow<EmergencyUnlockSettings> = context.emergencyDataStore.data.map { prefs ->
         EmergencyUnlockSettings.fromStored(enabled = prefs[enabledKey], waitMinutes = prefs[waitMinutesKey])
     }
 

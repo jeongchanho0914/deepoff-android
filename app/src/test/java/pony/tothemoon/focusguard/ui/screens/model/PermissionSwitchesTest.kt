@@ -64,7 +64,7 @@ class PermissionSwitchesTest {
         assertNull(PermissionSwitches.screen("nope", true, 35, s))
         // The rows come only from the phone's state: a tap never flips a switch by itself.
         val settings = V18Source.read("focusguard/ui/screens/SettingsScreen.kt")
-        assertTrue(settings.contains("trailing = RowTrailing.Switch(p.granted) { onPermission(p.key) }"))
+        assertTrue(settings.contains("trailing = RowTrailing.Switch(p.granted) { onPermission(p) }"))
         assertFalse("the old 켜기 button is gone", settings.contains("Text(\"켜기\""))
     }
 

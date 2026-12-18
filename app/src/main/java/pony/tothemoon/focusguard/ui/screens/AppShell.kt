@@ -60,9 +60,11 @@ import pony.tothemoon.focusguard.ui.StatsTab
 import pony.tothemoon.focusguard.ui.components.FloatingTabBar
 import pony.tothemoon.focusguard.ui.components.ToastItem
 import pony.tothemoon.focusguard.ui.screens.model.HomeCards
+import pony.tothemoon.focusguard.ui.screens.model.PermissionRow
 import pony.tothemoon.focusguard.ui.screens.model.PermissionScreen
 import pony.tothemoon.focusguard.ui.screens.model.PermissionStatus
 import pony.tothemoon.focusguard.ui.screens.model.PermissionSwitches
+import pony.tothemoon.feature.timer.service.ShizukuConnectionStatus
 import pony.tothemoon.feature.timer.service.ShizukuGrayscaleController
 import pony.tothemoon.focusguard.ui.screens.model.KoreanText
 import pony.tothemoon.focusguard.ui.screens.model.LockConfirmPolicy
@@ -148,9 +150,6 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
     var sheetHeld by remember { mutableStateOf(false) }
     var sheetResumes by remember { mutableIntStateOf(0) }
     var permTick by remember { mutableIntStateOf(0) }
-    val permissionState = remember(permTick, state.permissions) {
-        permissionStatus(context, state.permissions.accessibility, state.permissions.overlay, state.permissions.usageStats)
-    }
     var alarmTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(characterId) { LocalCharacter.set(context, characterId) }
@@ -308,17 +307,22 @@ fun DeepOffAppShell(main: MainViewModel, screens: ScreensViewModel, debug: Debug
                             onSendAlarm = { alarmTarget = it?.uid; routes.add(SubRoute.ALARM_SEND) },
                             onDismissNews = { dismissedNews = dismissedNews + it.id },
                         )
-                        else -> SettingsScreen(
-                            me = me, versionName = BuildConfig.VERSION_NAME, hasUpdate = updateState.hasUpdate,
-                            emergency = emergency, confirmBeforeLock = confirmBeforeLock,
-                            permissions = PermissionSwitches.rows(permissionState),
-                            theme = theme, onProfile = { routes.add(SubRoute.PROFILE) },
-                            onEmergency = screens::setEmergencyEnabled, onEmergencyWait = screens::setEmergencyWait,
-                            onConfirmBeforeLock = screens::setConfirmBeforeLock,
-                            onPermission = { key -> openPermission(context, key, permissionState) { permTick++ } },
-                            onTheme = screens::setTheme, onMore = { routes.add(SubRoute.ADVANCED) }, onStats = { routes.add(SubRoute.STATS) },
-                            onUpdate = { main.checkForAppUpdate(silent = false, force = true) }, onSignOut = { main.signOut() },
-                        )
+                        else -> {
+                            val permissionState = remember(permTick, state.permissions) {
+                                permissionStatus(context, state.permissions.accessibility, state.permissions.overlay, state.permissions.usageStats)
+                            }
+                            SettingsScreen(
+                                me = me, versionName = BuildConfig.VERSION_NAME, hasUpdate = updateState.hasUpdate,
+                                emergency = emergency, confirmBeforeLock = confirmBeforeLock,
+                                permissions = remember(permissionState) { PermissionSwitches.rows(permissionState) },
+                                theme = theme, onProfile = { routes.add(SubRoute.PROFILE) },
+                                onEmergency = screens::setEmergencyEnabled, onEmergencyWait = screens::setEmergencyWait,
+                                onConfirmBeforeLock = screens::setConfirmBeforeLock,
+                                onPermission = { row -> openPermission(context, row, permissionState.shizuku) { permTick++ } },
+                                onTheme = screens::setTheme, onMore = { routes.add(SubRoute.ADVANCED) }, onStats = { routes.add(SubRoute.STATS) },
+                                onUpdate = { main.checkForAppUpdate(silent = false, force = true) }, onSignOut = { main.signOut() },
+                            )
+                        }
                     }
                 }
             }
@@ -427,10 +431,9 @@ private fun permissionStatus(context: Context, accessibility: Boolean, overlay: 
 )
 
 /** Opens the phone screen for a permission switch ([PermissionSwitches.screen]); [onChanged] re-reads the rows. */
-private fun openPermission(context: Context, key: String, status: PermissionStatus, onChanged: () -> Unit) {
+private fun openPermission(context: Context, row: PermissionRow, shizuku: ShizukuConnectionStatus, onChanged: () -> Unit) {
     val pkg = Uri.parse("package:${context.packageName}")
-    val granted = PermissionSwitches.rows(status).firstOrNull { it.key == key }?.granted ?: false
-    val intent = when (PermissionSwitches.screen(key, granted, Build.VERSION.SDK_INT, status.shizuku) ?: return) {
+    val intent = when (PermissionSwitches.screen(row.key, row.granted, Build.VERSION.SDK_INT, shizuku) ?: return) {
         PermissionScreen.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         PermissionScreen.OVERLAY -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
         PermissionScreen.USAGE_ACCESS -> { UsageAccess.openSettings(context); return }

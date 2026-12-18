@@ -30,6 +30,9 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,9 +97,10 @@ private fun CardFace(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scroll = rememberScrollState()
+    val overflows by remember { derivedStateOf { scroll.maxValue > 0 } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(scroll, enabled = scroll.maxValue > 0).heightIn(min = maxHeight).then(modifier),
+            Modifier.fillMaxWidth().verticalScroll(scroll, enabled = overflows).heightIn(min = maxHeight).then(modifier),
             horizontalAlignment = horizontalAlignment,
             content = content,
         )

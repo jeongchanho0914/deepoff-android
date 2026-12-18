@@ -56,10 +56,11 @@ class SettingsV18Test {
             assertEquals(null, EmergencyUnlockSettings.waitToKeepOnUpdate(storedWait = it, updatedFromOlderVersion = true))
         }
         assertEquals(30, EmergencyUnlockSettings.fromStored(null, EmergencyUnlockSettings.waitToKeepOnUpdate(null, true)).waitMinutes)
-        // The store runs it once, before its first read.
+        // The store runs it once per install as a DataStore migration (before its first read or write).
         val store = java.io.File("src/main/java/pony/tothemoon/core/datastore/EmergencySettingsStore.kt").readText()
-        assertTrue(store.contains(".onStart { keepOldDefaultOnUpdate() }"))
-        assertTrue(store.contains("EmergencyUnlockSettings.waitToKeepOnUpdate(prefs[waitMinutesKey], updatedFromOlderVersion())"))
+        assertTrue(store.contains("produceMigrations = { listOf(KeepOldEmergencyDefault(it)) }"))
+        assertTrue(store.contains("EmergencyUnlockSettings.waitToKeepOnUpdate(this[WAIT_MINUTES_KEY], updatedFromOlderVersion())"))
+        assertTrue(store.contains("currentData[V18_DEFAULT_CHECKED_KEY] != true"))
     }
 
     @Test
@@ -89,6 +90,8 @@ class SettingsV18Test {
         assertEquals("길게 눌러 풀면 3분 기다려요", EmergencyWaitCopy.settingsSub(fresh))
         assertEquals("길게 눌러 풀면 45분 기다려요", EmergencyWaitCopy.settingsSub(fresh.copy(waitMinutes = 45)))
         assertEquals("잠그면 끝날 때까지 풀 수 없어요", EmergencyWaitCopy.settingsSub(fresh.copy(enabled = false)))
+        assertEquals("길게 눌러 풀면 1시간 30분 기다려요", EmergencyWaitCopy.waitLine(90))
+        assertTrue(V18Source.read("focusguard/ui/screens/SettingsScreen.kt").contains("note = { EmergencyWaitCopy.waitLine(it) }"))
         val kst = ZoneId.of("Asia/Seoul")
         assertEquals("1.2초 꾹 누르고 3분 기다리기", LockConfirmPolicy.sheet(60, LockScope.WHOLE_PHONE, 0, 0L, kst, fresh).earlyUnlock)
         assertEquals("1.2초 꾹 누르고 10분 기다리기", LockConfirmPolicy.sheet(60, LockScope.WHOLE_PHONE, 0, 0L, kst, fresh.copy(waitMinutes = 10)).earlyUnlock)

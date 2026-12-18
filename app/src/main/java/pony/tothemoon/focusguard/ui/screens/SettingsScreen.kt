@@ -106,7 +106,7 @@ fun SettingsScreen(
     onEmergency: (Boolean) -> Unit,
     onEmergencyWait: (Int) -> Unit,
     onConfirmBeforeLock: (Boolean) -> Unit,
-    onPermission: (String) -> Unit,
+    onPermission: (PermissionRow) -> Unit,
     onTheme: (ThemeSettings) -> Unit,
     onMore: () -> Unit,
     onStats: () -> Unit,
@@ -177,7 +177,7 @@ fun SettingsScreen(
                     title = p.title,
                     sub = p.sub,
                     icon = { IconTile(permissionIcon(p.key)) },
-                    trailing = RowTrailing.Switch(p.granted) { onPermission(p.key) },
+                    trailing = RowTrailing.Switch(p.granted) { onPermission(p) },
                 )
             }
         }
@@ -238,7 +238,7 @@ fun SettingsScreen(
             initialMinutes = emergency.waitMinutes, onDismiss = { waitWheel = false },
             onConfirm = { onEmergencyWait(it); waitWheel = false }, title = "기다리는 시간",
             minMinutes = EmergencyUnlockSettings.MIN_WAIT_MINUTES, maxMinutes = EmergencyUnlockSettings.MAX_WAIT_MINUTES, chips = listOf(5, 15, 20, 60),
-            note = { "길게 눌러 풀면 ${formatDuration(it)} 기다려요" },
+            note = { EmergencyWaitCopy.waitLine(it) },
         )
     }
 }

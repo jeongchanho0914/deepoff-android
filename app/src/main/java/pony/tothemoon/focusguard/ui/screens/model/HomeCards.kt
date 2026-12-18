@@ -40,10 +40,6 @@ object HomeCards {
      * rows, so the pills under the stack never move when the front face, the lock time or type changes.
      */
     fun stageHeightDp(shape: HomeCardShape): Int = all.maxOf { faceHeightDp(it, shape, UsageCards.MAX_APPS) }
-
-    /** The height the card stack gives [front]: always the stage height. */
-    @Suppress("UNUSED_PARAMETER")
-    fun cardHeightFor(front: HomeCard, shape: HomeCardShape): Int = stageHeightDp(shape)
 }
 
 /** The lock card's time chips: 30분 · 1시간 · 2시간 · 직접 (the custom one shows its value once set). */

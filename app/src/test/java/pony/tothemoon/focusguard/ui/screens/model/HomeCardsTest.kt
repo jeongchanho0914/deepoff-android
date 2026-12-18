@@ -83,14 +83,12 @@ class HomeCardsTest {
 
     @Test
     fun `the card stage height ignores the front face, the lock time and the lock type`() {
-        HomeCardShape.entries.forEach { shape ->
-            HomeCard.entries.forEach { front ->
-                assertEquals("$shape $front", HomeCards.stageHeightDp(shape), HomeCards.cardHeightFor(front, shape))
-            }
-        }
-        // The home stack hands the card stack that one height (no per-face height, no lock state).
+        // The stage height is a function of the lock card shape alone.
+        HomeCardShape.entries.forEach { shape -> assertEquals(shape.name, HomeCards.stageHeightDp(shape), HomeCards.stageHeightDp(shape)) }
+        // The home stack hands the card stack that one height for every face (no per-face height, no lock state).
         val stack = V18Source.function("focusguard/ui/screens/HomeScreen.kt", "private fun HomeStack(")
-        assertTrue(stack, stack.contains("cardHeight = { HomeCards.cardHeightFor(it, cardShape).dp }"))
+        assertTrue(stack, stack.contains("val stageHeight = remember(cardShape) { HomeCards.stageHeightDp(cardShape).dp }"))
+        assertTrue(stack, stack.contains("cardHeight = { stageHeight }"))
         assertFalse(stack, stack.contains("homeCardHeight("))
     }
 

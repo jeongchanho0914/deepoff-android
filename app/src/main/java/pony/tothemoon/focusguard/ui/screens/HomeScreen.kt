@@ -164,11 +164,13 @@ private fun HomeStack(
     val projection = LockProjections.project(usage.hourlyMinutes, usual, nowHour, minutes)
     val useModel = remember(usage, goals) { UsageCards.build(usage.totalMs, usage.perAppMs, usage.appLabels, goals) }
     val labels = HomeCards.tabLabels(characterName)
+    // One height for every face (v18): it depends only on the lock card shape.
+    val stageHeight = remember(cardShape) { HomeCards.stageHeightDp(cardShape).dp }
 
     CardStack(
         items = order,
         state = stack,
-        cardHeight = { HomeCards.cardHeightFor(it, cardShape).dp },
+        cardHeight = { stageHeight },
     ) { card, isFront ->
         when (card) {
             HomeCard.USE -> UseCardContent(useModel, usage.accessGranted, onGoals, onGrantUsage)

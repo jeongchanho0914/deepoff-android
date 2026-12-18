@@ -7,8 +7,11 @@ import pony.tothemoon.focusguard.ui.components.formatDuration
 object EmergencyWaitCopy {
     private val presets = EmergencyUnlockSettings.PRESET_WAIT_MINUTES
 
+    /** "길게 눌러 풀면 3분 기다려요": the settings row and the custom-wait wheel. */
+    fun waitLine(waitMinutes: Int): String = "길게 눌러 풀면 ${formatDuration(waitMinutes)} 기다려요"
+
     fun settingsSub(settings: EmergencyUnlockSettings): String =
-        if (settings.enabled) "길게 눌러 풀면 ${formatDuration(settings.waitMinutes)} 기다려요" else "잠그면 끝날 때까지 풀 수 없어요"
+        if (settings.enabled) waitLine(settings.waitMinutes) else "잠그면 끝날 때까지 풀 수 없어요"
 
     /** The preset chips, then 직접 (showing the custom value when one is set). */
     fun chipLabels(waitMinutes: Int): List<String> =
