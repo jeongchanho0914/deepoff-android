@@ -19,8 +19,10 @@ class EmergencyUnlockWaitTest {
         const val BOOT = 7
     }
 
+    // These tests check the wait mechanics with a 30-minute wait; the default length (3 minutes since
+    // v18) is checked in EmergencyUnlockGateTest and SettingsV18Test.
     private fun begin(existing: EmergencyWait? = null) =
-        EmergencyUnlockPolicy.begin(existing, WALL, ELAPSED, BOOT)
+        EmergencyUnlockPolicy.begin(existing, WALL, ELAPSED, BOOT, durationMs = 30 * MINUTE)
 
     private fun state(wait: EmergencyWait?, afterMs: Long, wallShiftMs: Long = afterMs, boot: Int = BOOT, elapsedBase: Long = ELAPSED + afterMs) =
         EmergencyUnlockPolicy.stateOf(wait, WALL + wallShiftMs, elapsedBase, boot)
@@ -31,18 +33,18 @@ class EmergencyUnlockWaitTest {
     }
 
     @Test
-    fun holdForThresholdStartsThreeMinuteWait() {
+    fun holdForThresholdStartsThirtyMinuteWait() {
         assertTrue(EmergencyUnlockPolicy.isHoldComplete(1_200L))
         val wait = begin()
-        assertEquals(3 * MINUTE, wait.durationMs)
-        assertEquals(EmergencyUnlockState.Waiting(3 * MINUTE), state(wait, 0L))
+        assertEquals(30 * MINUTE, wait.durationMs)
+        assertEquals(EmergencyUnlockState.Waiting(30 * MINUTE), state(wait, 0L))
     }
 
     @Test
-    fun waitCountsDownAndUnlocksOnlyAfterThreeMinutes() {
+    fun waitCountsDownAndUnlocksOnlyAfterThirtyMinutes() {
         val wait = begin()
-        assertEquals(EmergencyUnlockState.Waiting(SECOND), state(wait, 3 * MINUTE - SECOND))
-        assertEquals(EmergencyUnlockState.Ready, state(wait, 3 * MINUTE))
+        assertEquals(EmergencyUnlockState.Waiting(SECOND), state(wait, 30 * MINUTE - SECOND))
+        assertEquals(EmergencyUnlockState.Ready, state(wait, 30 * MINUTE))
     }
 
     @Test
