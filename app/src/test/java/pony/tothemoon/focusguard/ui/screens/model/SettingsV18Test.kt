@@ -48,6 +48,21 @@ class SettingsV18Test {
     }
 
     @Test
+    fun `an install updated from an older version keeps the 30-minute wait it had`() {
+        assertEquals(30, EmergencyUnlockSettings.PRE_V18_DEFAULT_WAIT_MINUTES)
+        assertEquals(30, EmergencyUnlockSettings.waitToKeepOnUpdate(storedWait = null, updatedFromOlderVersion = true))
+        assertEquals(null, EmergencyUnlockSettings.waitToKeepOnUpdate(storedWait = null, updatedFromOlderVersion = false))
+        listOf(3, 10, 30, 45).forEach {
+            assertEquals(null, EmergencyUnlockSettings.waitToKeepOnUpdate(storedWait = it, updatedFromOlderVersion = true))
+        }
+        assertEquals(30, EmergencyUnlockSettings.fromStored(null, EmergencyUnlockSettings.waitToKeepOnUpdate(null, true)).waitMinutes)
+        // The store runs it once, before its first read.
+        val store = java.io.File("src/main/java/pony/tothemoon/core/datastore/EmergencySettingsStore.kt").readText()
+        assertTrue(store.contains(".onStart { keepOldDefaultOnUpdate() }"))
+        assertTrue(store.contains("EmergencyUnlockSettings.waitToKeepOnUpdate(prefs[waitMinutesKey], updatedFromOlderVersion())"))
+    }
+
+    @Test
     fun `the emergency wait chips are 3, 10, 30 minutes and custom`() {
         assertEquals(listOf(3, 10, 30), EmergencyUnlockSettings.PRESET_WAIT_MINUTES)
         assertEquals(listOf("3분", "10분", "30분", "직접"), EmergencyWaitCopy.chipLabels(3))

@@ -2,6 +2,7 @@ package pony.tothemoon.focusguard.ui.components
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import kotlin.math.abs
 
@@ -72,5 +73,23 @@ class StackMathTest {
         assertEquals(64f + 2 * 14f, ToastStackMath.height(n, open = false))
         assertEquals(3 * 64f + 2 * 10f, ToastStackMath.height(n, open = true))
         assertEquals(0f, ToastStackMath.place(3, 4, open = false).alpha)
+    }
+
+    @Test
+    fun `scrolling inside an overflowing card never swaps it`() {
+        // A drag the card's own scroll took first cancels the card gesture, whatever the distance.
+        assertTrue(CardStackMath.gestureCancelled(upConsumed = false, childScrolled = true))
+        assertTrue(CardStackMath.gestureCancelled(upConsumed = true, childScrolled = false))
+        assertFalse(CardStackMath.gestureCancelled(upConsumed = false, childScrolled = false))
+        val scrolled = CardStackMath.gestureCancelled(upConsumed = false, childScrolled = true)
+        assertEquals(CardStackMath.Release.SPRING_BACK, CardStackMath.release(dx = 2f, dy = 3f, durationMs = 300, cancelled = scrolled))
+        // A plain tap and a long drag of the card still swap.
+        val plain = CardStackMath.gestureCancelled(upConsumed = false, childScrolled = false)
+        assertEquals(CardStackMath.Release.SWAP, CardStackMath.release(dx = 2f, dy = 3f, durationMs = 120, cancelled = plain))
+        assertEquals(CardStackMath.Release.SWAP, CardStackMath.release(dx = 80f, dy = 0f, durationMs = 900, cancelled = plain))
+        // The card stack records a move its child consumed and uses it on release.
+        val stack = java.io.File("src/main/java/pony/tothemoon/focusguard/ui/components/CardStack.kt").readText()
+        assertTrue(stack.contains("if (change.isConsumed) childScrolled = true"))
+        assertTrue(stack.contains("cancelled = CardStackMath.gestureCancelled(change.isConsumed, childScrolled)"))
     }
 }

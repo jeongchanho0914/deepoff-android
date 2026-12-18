@@ -72,6 +72,9 @@ object CardStackMath {
         )
     }
 
+    /** Whether the card gesture is cancelled on release (skeleton). */
+    fun gestureCancelled(upConsumed: Boolean, childScrolled: Boolean): Boolean = TODO("v18 review")
+
     /** Tap (< 6), long drag (> 70) or quick fling (> 0.6 dp/ms and > 24) swaps; a cancelled gesture never does. */
     fun release(dx: Float, dy: Float, durationMs: Long, cancelled: Boolean): Release {
         if (cancelled) return Release.SPRING_BACK

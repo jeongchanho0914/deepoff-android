@@ -38,6 +38,12 @@ Feature: v18 홈 카드 · 설정 스위치 · 긴급 해제 3분 · 첫 실행 
     When 앞 카드를 바꾸거나, 잠글 시간 · 잠글 범위를 바꾸거나, 이번 주에서 지금으로 돌아와요
     Then 무대 높이는 잠그기 카드 모양에만 달려 있어서 그대로예요 (알약 줄이 움직이지 않아요)
 
+  Scenario: scrolling inside an overflowing card never swaps it
+    Given 큰 글꼴이라 앞 카드 내용이 카드보다 길어서 카드 안에서 스크롤돼요
+    When 카드 안 내용을 스크롤하고 손을 떼요
+    Then 카드는 다음 면으로 넘어가지 않아요 (안쪽 스크롤이 먼저 가져간 끌기는 카드 넘기기가 아니에요)
+    And 그냥 탭하거나 카드를 끌어 넘기는 동작은 그대로예요
+
   Scenario: home has no profile button, no reservation list and a centred view switch
     Given 홈 화면 코드예요
     When 머리 줄과 카드 아래를 봐요
@@ -93,6 +99,12 @@ Feature: v18 홈 카드 · 설정 스위치 · 긴급 해제 3분 · 첫 실행 
     When 업데이트 뒤 설정을 읽어요
     Then 저장한 값을 그대로 써요
     And 저장한 켜짐/꺼짐도 그대로예요
+
+  Scenario: an install updated from an older version keeps the 30-minute wait it had
+    Given 예전 버전을 쓰던 휴대폰이라 기다리는 시간을 저장한 적 없이 30분(예전 기본값)을 써 왔어요
+    When v18로 업데이트하고 처음 열어요
+    Then 30분을 한 번 저장해서 계속 30분 기다려요
+    And 새로 설치한 휴대폰이나 이미 값을 저장한 휴대폰은 건드리지 않아요
 
   Scenario: the emergency wait chips are 3, 10, 30 minutes and custom
     Given 설정 › 긴급 해제의 기다리는 시간이에요
