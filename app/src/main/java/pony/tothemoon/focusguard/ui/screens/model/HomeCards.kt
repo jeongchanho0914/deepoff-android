@@ -1,6 +1,7 @@
 package pony.tothemoon.focusguard.ui.screens.model
 
 import pony.tothemoon.focusguard.ui.components.formatDuration
+import pony.tothemoon.focusguard.ui.theme.HomeCardShape
 
 /** The home card stack (DESIGN.md §5): 사용 · 기록 · 캐릭터 · 잠그기. */
 enum class HomeCard(val key: String) { USE("use"), RECORD("rec"), CHARACTER("char"), LOCK("lock") }
@@ -17,6 +18,18 @@ object HomeCards {
     fun tabLabels(characterName: String): List<String> = listOf("사용", "기록", characterName, "잠그기")
 
     fun fromKey(key: String?): HomeCard? = HomeCard.entries.firstOrNull { it.key == key }
+
+    /** The character card's button: "까망이 꾸미러 가기". */
+    fun customizeLabel(characterName: String): String = TODO("v18")
+
+    /** The height one face needs, in dp. */
+    fun faceHeightDp(card: HomeCard, shape: HomeCardShape, useApps: Int): Int = TODO("v18")
+
+    /** One stage height for all four faces: the tallest face. */
+    fun stageHeightDp(shape: HomeCardShape): Int = TODO("v18")
+
+    /** The height the card stack gives [front]. */
+    fun cardHeightFor(front: HomeCard, shape: HomeCardShape): Int = TODO("v18")
 }
 
 /** The lock card's time chips: 30분 · 1시간 · 2시간 · 직접 (the custom one shows its value once set). */

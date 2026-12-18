@@ -19,6 +19,9 @@ data class UsageCardModel(
 
 /** 홈 › 사용 card (mockup v13 `UI.useCard`): today against the daily goal, then up to three goal apps. */
 object UsageCards {
+    /** The 사용 card lists at most this many apps. */
+    const val MAX_APPS = 3
+
     private const val MINUTE = 60_000L
 
     fun build(totalMs: Long, perAppMs: Map<String, Long>, labels: Map<String, String>, goals: UsageGoals): UsageCardModel {
@@ -34,7 +37,7 @@ object UsageCards {
         }
         val apps = g.perAppMinutes.map { (pkg, goalMin) ->
             AppGoalRow(pkg, labels[pkg] ?: pkg, ((perAppMs[pkg] ?: 0L) / MINUTE).toInt(), goalMin)
-        }.sortedByDescending { it.usedMinutes }.take(3)
+        }.sortedByDescending { it.usedMinutes }.take(MAX_APPS)
         return UsageCardModel(used, goal, status, diff > 0 && goal != null, diff.coerceAtLeast(0), apps)
     }
 }

@@ -19,6 +19,9 @@ data class EmergencyUnlockSettings(
         val PRESET_WAIT_MINUTES = listOf(10, 30, 60)
 
         fun clampMinutes(minutes: Int): Long = minutes.coerceIn(MIN_WAIT_MINUTES, MAX_WAIT_MINUTES).toLong()
+
+        /** Reads the stored values; a value never saved falls back to the default. */
+        fun fromStored(enabled: Boolean?, waitMinutes: Int?): EmergencyUnlockSettings = TODO("v18")
     }
 }
 
