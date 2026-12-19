@@ -1,0 +1,4 @@
+# Built on the operator's machine and deployed with `vercel deploy --prod`; never committed.
+DeepOff.apk
+version.json
+.vercel/

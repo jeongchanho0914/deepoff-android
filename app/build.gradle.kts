@@ -16,8 +16,8 @@ android {
         applicationId = "pony.tothemoon.focusguard"
         minSdk = 28
         targetSdk = 35
-        versionCode = 64004
-        versionName = "6.4.4-pro"
+        versionCode = 64005
+        versionName = "6.4.5-pro"
 
         // 공개 GitHub Releases 업데이트 채널 (토큰 없음, 로그인 없이 읽기)
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://api.github.com/repos/jeongchanho0914/deepoff-android/releases/latest\"")
